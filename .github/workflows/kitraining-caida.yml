@@ -1,0 +1,72 @@
+name: KiTraining caída
+
+# Mira desde fuera si las webs responden. Si una lleva 3 intentos fallidos, el workflow falla y GitHub avisa por correo.
+# Solo avisa una vez por caída: mientras siga caída, las siguientes pasan en verde («sigue caída»).
+on:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      simular:
+        description: Simular una caída
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency: vigila
+
+jobs:
+  mirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: estado.txt
+          key: estado-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: estado-
+      - id: mirar
+        env:
+          SIMULAR: ${{ inputs.simular }}
+        run: |
+          before=$(cat estado.txt 2>/dev/null || echo bien)
+          check() {
+            down=""
+            body=$(curl -sS -m 20 -A kt-vigila https://app.kitraining.app/api/health 2>&1) || true
+            grep -q '"ready":true' <<< "$body" || down="$down app.kitraining.app"
+            for host in app.fventrenamiento.es kitraining.app fventrenamiento.es; do
+              code=$(curl -sS -L -m 20 -A kt-vigila -o /dev/null -w '%{http_code}' "https://$host" 2>/dev/null) || true
+              [ "$code" = 200 ] || down="$down $host($code)"
+            done
+            [ "$SIMULAR" = true ] && down="$down simulacro"
+            [ -z "$down" ]
+          }
+          now=caida
+          for try in 1 2 3; do
+            if check; then now=bien; break; fi
+            echo "Intento $try: no responde$down"
+            [ "$try" = 3 ] || sleep 45
+          done
+          echo "antes=$before ahora=$now"
+          echo "$now" > estado.txt
+          [ "$now" = "$before" ] || echo "cambio=$now" >> "$GITHUB_OUTPUT"
+          echo "lista=$down" >> "$GITHUB_OUTPUT"
+      - if: steps.mirar.outputs.cambio != ''
+        uses: actions/cache/save@v4
+        with:
+          path: estado.txt
+          key: estado-${{ github.run_id }}-${{ github.run_attempt }}
+      # GitHub apaga los horarios de un repo sin commits en 60 días; esto lo evita
+      - if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/kitraining-caida.yml/enable" || true
+      - if: steps.mirar.outputs.cambio == 'caida'
+        env:
+          LISTA: ${{ steps.mirar.outputs.lista }}
+        run: |
+          echo "::error::NO RESPONDE:$LISTA"
+          exit 1
