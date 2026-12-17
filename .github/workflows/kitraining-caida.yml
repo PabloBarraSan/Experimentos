@@ -4,7 +4,7 @@ name: KiTraining caída
 # Solo avisa una vez por caída: mientras siga caída, las siguientes pasan en verde («sigue caída»).
 on:
   schedule:
-    - cron: '3-59/10 * * * *'
+    - cron: '4,14,24,34,44,54 * * * *'
   workflow_dispatch:
     inputs:
       simular:
