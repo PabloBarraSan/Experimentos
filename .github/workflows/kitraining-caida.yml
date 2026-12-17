@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: estado.txt
           key: estado-${{ github.run_id }}-${{ github.run_attempt }}
@@ -55,7 +55,7 @@ jobs:
           [ "$now" = "$before" ] || echo "cambio=$now" >> "$GITHUB_OUTPUT"
           echo "lista=$down" >> "$GITHUB_OUTPUT"
       - if: steps.mirar.outputs.cambio != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: estado.txt
           key: estado-${{ github.run_id }}-${{ github.run_attempt }}
