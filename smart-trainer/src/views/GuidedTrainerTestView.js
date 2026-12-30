@@ -40,7 +40,7 @@ export function GuidedTrainerTestView({ session, simulated, connectionState, dev
     const totalClock = createElement('span', { attrs: { class: 'trainer-test__total-clock' }, text: 'La prueba dura 4 minutos' });
     const measured = createElement('div', { attrs: { class: 'trainer-test__reading' }, text: 'CADENCIA DEL RODILLO  — rpm      POTENCIA  — W' });
     const status = createElement('p', { attrs: { class: 'trainer-test__status', role: 'status', 'aria-live': 'polite' }, text: simulated ? 'Simulador activo: esta sesión no es una medición real.' : '' });
-    const connect = button({ text: connectionState === 'connected' ? 'Rodillo conectado' : 'Conectar rodillo', attrs: { class: 'trainer-test__connect', disabled: !bluetoothSupported || connectionState === 'connected' || connectionState !== 'disconnected' }, events: { click: onConnect } });
+    const connect = button({ text: connectionState === 'connected' ? 'Rodillo conectado' : 'Conectar rodillo', attrs: { class: 'trainer-test__connect', disabled: !bluetoothSupported || !['disconnected', 'reconnecting'].includes(connectionState) }, events: { click: onConnect } });
     const start = button({ text: 'Empezar prueba', attrs: { class: 'trainer-test__start', disabled: connectionState !== 'connected' }, events: { click: begin } });
     const stop = button({ text: 'Terminar', attrs: { class: 'trainer-test__stop', disabled: true }, events: { click: () => (prepTimer ? cancelPrep() : finish('Terminada por el usuario')) } });
     const download = button({ text: 'Descargar informe de la prueba anterior', attrs: { class: 'trainer-test__download', disabled: true, hidden: true }, events: { click: () => downloadReport(finalReport) } });
@@ -59,8 +59,8 @@ export function GuidedTrainerTestView({ session, simulated, connectionState, dev
 
     const unsubscribe = subscribeToState?.((state) => {
         const connected = state.connectionState === 'connected';
-        connect.disabled = !bluetoothSupported || connected || state.connectionState !== 'disconnected' || test.status === 'running';
-        connect.textContent = connected ? `✓ ${state.deviceName || 'Rodillo conectado'}` : state.connectionState === 'disconnected' ? 'Conectar rodillo' : 'Conectando…';
+        connect.disabled = !bluetoothSupported || !['disconnected', 'reconnecting'].includes(state.connectionState) || test.status === 'running';
+        connect.textContent = connected ? `✓ ${state.deviceName || 'Rodillo conectado'}` : ['disconnected', 'reconnecting'].includes(state.connectionState) ? 'Conectar rodillo' : 'Conectando…';
         start.disabled = !connected || test.status === 'running';
         header.querySelector('.trainer-test__connection').className = `trainer-test__connection${connected ? ' is-on' : ''}`;
         header.querySelector('.trainer-test__connection').textContent = connected ? `● ${state.deviceName || 'Rodillo conectado'}` : '○ Sin conectar';

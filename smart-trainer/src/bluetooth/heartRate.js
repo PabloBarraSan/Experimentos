@@ -6,15 +6,11 @@
  * Característica: Heart Rate Measurement (0x2A37)
  */
 
-import { reconnectWithBackoff } from './reconnect.js';
+import { RECONNECT_DELAYS_MS, createRetryWait, reconnectWithBackoff } from './reconnect.js';
 import { logActiveSessionEvent } from '../diagnostics/SessionDebugLogger.js';
 
 // Intentos automáticos antes de ofrecer el botón de reconexión manual (se sigue reintentando).
 const MANUAL_RECONNECT_AFTER_ATTEMPTS = 5;
-
-// Espera antes de cada intento; el último valor se repite sin límite. Tope corto: la banda vuelve
-// en cuanto el usuario regresa a la habitación y no debe tardar medio minuto en notarse.
-const HR_RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 10000];
 
 // Una banda conectada notifica cada segundo: tanto silencio es un corte del que el navegador no ha avisado.
 const HR_SILENCE_TIMEOUT_MS = 15000;
@@ -112,7 +108,8 @@ export class HeartRateManager {
         this.reconnecting = false;
         this.reconnectRun = 0;
         this.reconnectAttempts = 0;
-        this.reconnectDelays = HR_RECONNECT_DELAYS_MS;
+        this.reconnectDelays = RECONNECT_DELAYS_MS;
+        this.retryWait = createRetryWait();
         this.silenceTimeoutMs = HR_SILENCE_TIMEOUT_MS;
         this.silenceTimer = null;
         this.connectRun = 0;
@@ -393,7 +390,7 @@ export class HeartRateManager {
                 shouldStop: () => run !== this.reconnectRun || this.isManualDisconnect || this.device !== device || this.state === HR_CONNECTION_STATE.CONNECTED,
                 delays: this.reconnectDelays,
                 forever: true,
-                wait: (ms) => this.waitForRetry(ms),
+                wait: this.retryWait.wait,
                 onAttempt: (attempt) => {
                     this.reconnectAttempts = attempt;
                     console.log(`[HR] Intento de reconexión ${attempt}`);
@@ -415,21 +412,9 @@ export class HeartRateManager {
         }
     }
 
-    /** Espera entre intentos, que `retryNow` puede acortar. */
-    waitForRetry(ms) {
-        return new Promise((resolve) => {
-            const timer = setTimeout(resolve, ms);
-            this.skipRetryWait = () => {
-                clearTimeout(timer);
-                resolve();
-            };
-        });
-    }
-
     /** Reintenta ya si hay una espera en curso: en segundo plano el navegador retrasa los temporizadores. */
     retryNow() {
-        this.skipRetryWait?.();
-        this.skipRetryWait = null;
+        this.retryWait.skip();
     }
 
     armSilenceWatchdog() {

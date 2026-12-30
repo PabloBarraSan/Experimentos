@@ -7,6 +7,17 @@ import { FTMS_UUIDS, parseIndoorBikeData, parseFitnessMachineFeature, parseSuppo
 
 const MAX_DIAGNOSTIC_FRAMES = 600;
 
+// Intentos automáticos antes de ofrecer el botón de reconexión manual (se sigue reintentando).
+const MANUAL_RECONNECT_AFTER_ATTEMPTS = 5;
+
+// Un intento incluye descubrir el servicio y pedir el control, que ya espera hasta 10 s por su cuenta.
+const TRAINER_ATTEMPT_TIMEOUT_MS = 20000;
+
+// Tanto silencio puede ser un corte del que el navegador no ha avisado, o un rodillo parado: se le pregunta.
+const TRAINER_SILENCE_TIMEOUT_MS = 10000;
+const PROBE_TIMEOUT_MS = 4000;
+const PROBE_RETRY_MS = 2000;
+
 function dataViewToDiagnosticFrame(dataView, timestamp = Date.now()) {
     const bytes = Array.from(
         new Uint8Array(dataView.buffer, dataView.byteOffset, dataView.byteLength)
@@ -43,7 +54,7 @@ function debugRawBytes(dataView) {
     }
 }
 import { CommandQueue } from './commands.js';
-import { RECONNECT_DELAYS_MS, reconnectWithBackoff } from './reconnect.js';
+import { RECONNECT_DELAYS_MS, createRetryWait, reconnectWithBackoff, withTimeout } from './reconnect.js';
 import { logActiveSessionEvent } from '../diagnostics/SessionDebugLogger.js';
 import { loadSettings } from '../storage/settings.js';
 
@@ -189,7 +200,13 @@ export class BluetoothManager {
         this.reconnecting = false;
         this.reconnectRun = 0;
         this.reconnectAttempts = 0;
-        this.reconnectDelays = RECONNECT_DELAYS_MS; // ~2,5 min de reintentos antes de rendirse
+        this.reconnectDelays = RECONNECT_DELAYS_MS;
+        this.retryWait = createRetryWait();
+        this.connectRun = 0;
+        this.silenceTimeoutMs = TRAINER_SILENCE_TIMEOUT_MS;
+        this.probeRetryMs = PROBE_RETRY_MS;
+        this.silenceTimer = null;
+        this.lastFrameAt = 0;
         this.needsManualReconnect = false; // La UI ofrece reconectar a mano
         this.dataCallback = null;
         this.isManualDisconnect = false; // Flag para distinguir desconexión manual
@@ -379,6 +396,8 @@ export class BluetoothManager {
             throw error;
         }
         
+        // El bucle de reintentos no puede conectar por su cuenta mientras el usuario elige en el selector.
+        const interruptedReconnect = this.cancelReconnect();
         this.setState(CONNECTION_STATE.SCANNING);
         this.isManualDisconnect = false; // Reset flag
         
@@ -407,6 +426,11 @@ export class BluetoothManager {
             return this.device;
             
         } catch (error) {
+            if (error.name === 'NotFoundError' && interruptedReconnect) {
+                // Selector cerrado sin elegir: se sigue esperando al rodillo de antes.
+                this.handleDisconnection();
+                throw error;
+            }
             this.setState(CONNECTION_STATE.DISCONNECTED);
             
             if (error.name === 'NotFoundError') {
@@ -436,6 +460,11 @@ export class BluetoothManager {
         // de una primera desconexión.
         this.attachDeviceDisconnectListener();
         const step = (state) => { if (!reconnecting) this.setState(state); };
+        const connectRun = ++this.connectRun;
+        // Un intento abandonado por tiempo que despierta tarde no debe pisar al siguiente.
+        const assertCurrent = () => {
+            if (connectRun !== this.connectRun) throw new BluetoothError('Intento de conexión abandonado', 'ATTEMPT_SUPERSEDED');
+        };
 
         step(CONNECTION_STATE.CONNECTING);
 
@@ -443,7 +472,9 @@ export class BluetoothManager {
             // Paso 1: Conectar a GATT server
             step(CONNECTION_STATE.CONNECTING_GATT);
             this.logger.info('Conectando a GATT server...');
-            this.server = await this.device.gatt.connect();
+            const server = await this.device.gatt.connect();
+            assertCurrent();
+            this.server = server;
 
             // Paso 2: Obtener servicio FTMS
             step(CONNECTION_STATE.DISCOVERING_SERVICES);
@@ -452,6 +483,7 @@ export class BluetoothManager {
             
             // Paso 3: Descubrir características
             await this.discoverCharacteristics();
+            assertCurrent();
             
             // Validar características críticas
             if (!this.characteristics.indoorBikeData) {
@@ -471,6 +503,7 @@ export class BluetoothManager {
             
             // Paso 6: Solicitar control del dispositivo
             await this.commandQueue.requestControl();
+            assertCurrent();
             
             // Paso 7: Iniciar entrenamiento para activar el envío de datos
             try {
@@ -479,19 +512,21 @@ export class BluetoothManager {
             } catch (error) {
                 this.logger.warn('No se pudo iniciar el entrenamiento automáticamente:', error);
             }
+            assertCurrent();
             
             this.reconnectAttempts = 0;
             this.needsManualReconnect = false;
             this.setState(CONNECTION_STATE.CONNECTED);
+            this.armSilenceWatchdog();
             this.onDeviceConnected(this.device.name);
 
             this.logger.info('Conectado exitosamente a', this.device.name);
 
         } catch (error) {
+            const btError = error instanceof BluetoothError ? error : BluetoothError.fromError(error);
+            if (connectRun !== this.connectRun) throw btError;
             // Limpiar recursos en caso de error
             this.cleanup();
-
-            const btError = error instanceof BluetoothError ? error : BluetoothError.fromError(error);
             if (reconnecting) throw btError;
             this.setState(CONNECTION_STATE.DISCONNECTED);
             this.onError(btError.getUserMessage());
@@ -655,6 +690,8 @@ export class BluetoothManager {
         }
         
         const now = Date.now();
+        this.lastFrameAt = now;
+        this.armSilenceWatchdog();
         const flags = dataView.getUint16(0, true);
         const rawFrame = {
             ...dataViewToDiagnosticFrame(dataView, now),
@@ -796,7 +833,9 @@ export class BluetoothManager {
     }
     
     /**
-     * Manejar desconexión con backoff exponencial
+     * Manejar desconexión: reintenta con el mismo dispositivo y espera creciente.
+     * No se rinde (el rodillo vuelve cuando se enciende o se acerca el ordenador); tras unos
+     * intentos marca `needsManualReconnect` para que la UI ofrezca un botón.
      */
     async handleDisconnection() {
         logActiveSessionEvent('bluetooth.disconnected', {
@@ -832,7 +871,6 @@ export class BluetoothManager {
             if (run !== this.reconnectRun || this.state === CONNECTION_STATE.CONNECTED) return;
             try { device.gatt?.disconnect(); } catch { /* nada que cancelar */ }
         };
-        let lastError = null;
         let reconnected = false;
 
         try {
@@ -841,16 +879,18 @@ export class BluetoothManager {
                 connect: () => this.connect({ reconnecting: true }),
                 shouldStop: superseded,
                 delays: this.reconnectDelays,
+                forever: true,
+                attemptTimeoutMs: TRAINER_ATTEMPT_TIMEOUT_MS,
+                wait: this.retryWait.wait,
                 onAttempt: (attempt) => {
                     this.reconnectAttempts = attempt;
-                    this.logger.info(`Intento de reconexión ${attempt}/${this.reconnectDelays.length}`);
+                    this.logger.info(`Intento de reconexión ${attempt}`);
                     logActiveSessionEvent('bluetooth.reconnect.attempt', { attempt });
                 },
                 onFailure: (attempt, error) => {
-                    lastError = error;
                     this.logger.warn(`Intento de reconexión ${attempt} fallido:`, error?.message || error);
                     cancelAttempt();
-                    if (attempt === Math.min(5, this.reconnectDelays.length)) {
+                    if (attempt === MANUAL_RECONNECT_AFTER_ATTEMPTS) {
                         this.needsManualReconnect = true;
                         this.setState(CONNECTION_STATE.RECONNECTING);
                     }
@@ -861,19 +901,68 @@ export class BluetoothManager {
             if (run === this.reconnectRun) this.reconnecting = false;
         }
 
-        if (reconnected) {
-            logActiveSessionEvent('bluetooth.reconnected', { attempts: this.reconnectAttempts });
+        // Si no reconectó es que otra pantalla conectó o el usuario desconectó: nada más que hacer.
+        if (reconnected) logActiveSessionEvent('bluetooth.reconnected', { attempts: this.reconnectAttempts });
+    }
+
+    /** Detiene el bucle y suelta el intento en curso. Devuelve true si había uno. */
+    cancelReconnect() {
+        if (!this.reconnecting) return false;
+        this.reconnectRun++;
+        this.connectRun++;
+        this.reconnecting = false;
+        this.needsManualReconnect = false;
+        // Sin el listener: soltar el intento no es una desconexión nueva.
+        this.removeDeviceDisconnectListener();
+        this.cleanup();
+        try { this.device?.gatt?.disconnect(); } catch { /* nada que cancelar */ }
+        return true;
+    }
+
+    /** Reintenta ya si hay una espera en curso (al volver a la pestaña). */
+    retryNow() {
+        this.retryWait.skip();
+    }
+
+    armSilenceWatchdog() {
+        clearTimeout(this.silenceTimer);
+        this.silenceTimer = setTimeout(() => this.handleSilence(), this.silenceTimeoutMs);
+    }
+
+    /**
+     * Conectado pero mudo. Puede ser un corte sin aviso o un rodillo que calla al dejar de pedalear:
+     * solo se reconecta si tampoco contesta a una lectura.
+     */
+    async handleSilence() {
+        if (this.state !== CONNECTION_STATE.CONNECTED) return;
+        const { device, connectRun, lastFrameAt } = this;
+        const alive = await this.isLinkAlive();
+        // Mientras se preguntaba han llegado datos, ha reconectado o lo ha desconectado el usuario.
+        if (this.state !== CONNECTION_STATE.CONNECTED || connectRun !== this.connectRun || lastFrameAt !== this.lastFrameAt) return;
+        if (alive) {
+            this.armSilenceWatchdog();
             return;
         }
-        // Se paró porque otra pantalla conectó o el usuario desconectó: nada más que hacer.
-        if (superseded()) return;
+        this.logger.warn('El rodillo no responde, se fuerza la reconexión');
+        logActiveSessionEvent('bluetooth.silent', { timeoutMs: this.silenceTimeoutMs });
+        this.handleDisconnection();
+        try { device?.gatt?.disconnect(); } catch { /* el bucle ya está en marcha */ }
+    }
 
-        this.logger.error(`No se pudo reconectar tras ${this.reconnectAttempts} intentos`);
-        this.needsManualReconnect = true;
-        this.setState(CONNECTION_STATE.DISCONNECTED);
-        this.onDeviceDisconnected();
-        const message = lastError instanceof BluetoothError ? lastError.getUserMessage() : (lastError?.message || 'sin respuesta');
-        this.onError(`No se pudo reconectar el rodillo después de ${this.reconnectAttempts} intentos: ${message}`);
+    async isLinkAlive() {
+        if (this.device?.gatt?.connected === false) return false;
+        // Sin una característica que ya se haya podido leer no hay forma de saberlo: se da por vivo.
+        const probe = this.capabilities && this.characteristics.feature;
+        if (!probe) return true;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            // El segundo intento cubre una lectura que coincide con un comando en curso.
+            if (attempt) await new Promise((resolve) => setTimeout(resolve, this.probeRetryMs));
+            try {
+                await withTimeout(probe.readValue(), PROBE_TIMEOUT_MS);
+                return true;
+            } catch { /* se reintenta una vez */ }
+        }
+        return false;
     }
 
     /**
@@ -905,6 +994,7 @@ export class BluetoothManager {
         this.isManualDisconnect = true; // Detiene la reconexión automática
         this.needsManualReconnect = false;
         this.reconnectRun++;
+        this.connectRun++;
         this.reconnecting = false;
         
         // Remover listeners antes de desconectar
@@ -957,6 +1047,7 @@ export class BluetoothManager {
      * Limpiar referencias
      */
     cleanup() {
+        clearTimeout(this.silenceTimer);
         this.lastIndoorBikeFlags = null;
         this.removeEventListeners();
         this.server = null;

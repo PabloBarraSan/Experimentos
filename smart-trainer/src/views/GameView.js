@@ -16,8 +16,9 @@ import { PLAY_BUTTON_TO_ACTION } from '../bluetooth/zwiftPlay.js';
  * Vista del juego Power Rush
  */
 export function GameView({ state, onExit }) {
-    const { liveData, settings, bluetoothManager, connectionState, zwiftPlayManager } = state;
-    const isDemoMode = connectionState !== CONNECTION_STATE.CONNECTED;
+    const { liveData, settings, bluetoothManager, zwiftPlayManager } = state;
+    // Se consulta en cada momento: el rodillo puede caerse o conectarse con la partida en marcha.
+    const isDemoMode = () => ![CONNECTION_STATE.CONNECTED, CONNECTION_STATE.RECONNECTING].includes(state.connectionState);
     
     const containerStyles = {
         position: 'fixed',
@@ -138,7 +139,7 @@ export function GameView({ state, onExit }) {
         // Actualizar datos del rodillo (o simulados si no hay conexión)
         dataUpdateInterval = setInterval(() => {
             if (engine) {
-                const bikeData = isDemoMode
+                const bikeData = isDemoMode()
                     ? { power: 100, cadence: 80, speed: 25, heartRate: 0 }
                     : {
                         power: liveData.power || 0,
@@ -150,11 +151,11 @@ export function GameView({ state, onExit }) {
 
                 const gameState = engine.getState();
                 // Auto-start solo con rodillo cuando empieza a pedalear
-                if (!isDemoMode && gameState.status === GAME_STATUS.MENU && liveData.power > 50) {
+                if (!isDemoMode() && gameState.status === GAME_STATUS.MENU && liveData.power > 50) {
                     engine.start();
                 }
                 // Restart en game over con sprint (solo con rodillo; sin rodillo se usa Espacio)
-                if (!isDemoMode && gameState.status === GAME_STATUS.GAME_OVER) {
+                if (!isDemoMode() && gameState.status === GAME_STATUS.GAME_OVER) {
                     const powerRatio = liveData.power / settings.ftp;
                     if (powerRatio > 1.2) {
                         engine.restart();
@@ -190,9 +191,8 @@ export function GameView({ state, onExit }) {
                 }
             }
         };
-        if (zwiftPlayManager && zwiftPlayManager.isConnected()) {
-            zwiftPlayManager.onButton = handleZwiftButton;
-        }
+        // Aunque ahora no haya mandos: pueden reconectarse durante la partida.
+        if (zwiftPlayManager) zwiftPlayManager.onButton = handleZwiftButton;
         container._zwiftHandler = handleZwiftButton;
     });
 

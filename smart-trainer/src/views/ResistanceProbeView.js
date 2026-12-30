@@ -26,7 +26,7 @@ export function ResistanceProbeView({ state, subscribeToState, onBack }) {
     }));
 
     const isConnected = () => state.connectionState === CONNECTION_STATE.CONNECTED;
-    const isBusy = () => [CONNECTION_STATE.SCANNING, CONNECTION_STATE.CONNECTING, CONNECTION_STATE.CONNECTING_GATT, CONNECTION_STATE.RECONNECTING].includes(state.connectionState);
+    const isBusy = () => [CONNECTION_STATE.SCANNING, CONNECTION_STATE.CONNECTING, CONNECTION_STATE.CONNECTING_GATT].includes(state.connectionState);
     const bluetoothSupported = checkBluetoothSupport().supported && Boolean(manager);
     const livePower = metric('Potencia', '0 W');
     const liveCadence = metric('Cadencia', '0 rpm');

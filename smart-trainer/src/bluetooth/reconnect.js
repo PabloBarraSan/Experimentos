@@ -6,10 +6,27 @@
  */
 
 // Espera antes de cada intento. El último valor se repite si se pide seguir indefinidamente.
-export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 15000, 15000, 15000, 15000, 30000];
+export const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 10000];
 
 // Un gatt.connect() a un dispositivo fuera de alcance puede quedarse colgado mucho tiempo.
 export const RECONNECT_ATTEMPT_TIMEOUT_MS = 10000;
+
+/** Esperas entre intentos que se pueden cortar: en segundo plano el navegador retrasa los temporizadores. */
+export function createRetryWait() {
+    const pending = new Set();
+    return {
+        wait: (ms) => new Promise((resolve) => {
+            const finish = () => {
+                clearTimeout(timer);
+                pending.delete(finish);
+                resolve();
+            };
+            const timer = setTimeout(finish, ms);
+            pending.add(finish);
+        }),
+        skip: () => [...pending].forEach((finish) => finish()),
+    };
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

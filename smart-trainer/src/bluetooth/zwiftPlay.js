@@ -5,6 +5,7 @@
  */
 
 import { decryptAesCcm } from './aesCcm.js';
+import { createRetryWait, reconnectWithBackoff, withTimeout } from './reconnect.js';
 
 const ZWIFT_PLAY_SERVICE = '00000001-19ca-4651-86e5-fa29dcdd09d1';
 const MEASUREMENT_UUID = '00000002-19ca-4651-86e5-fa29dcdd09d1';
@@ -33,7 +34,18 @@ export const ZWIFT_PLAY_STATE = {
     DISCONNECTED: 'disconnected',
     CONNECTING: 'connecting',
     CONNECTED: 'connected',
+    RECONNECTING: 'reconnecting',
 };
+
+// Conectar un mando incluye el intercambio de claves, que ya espera hasta 10 s por su cuenta.
+const ATTEMPT_TIMEOUT_MS = 20000;
+const CACHE_KEY = 'zwift_play_devices';
+const REQUEST_FILTERS = [
+    { name: 'Zwift Play' },
+    { name: 'Zwift Click' },
+    { namePrefix: 'Zwift' },
+    { services: [ZWIFT_PLAY_SERVICE] },
+];
 
 const wantDebug = typeof localStorage !== 'undefined' && localStorage.getItem('smartTrainer_debug') === '1';
 
@@ -116,9 +128,8 @@ class ZwiftPlayDeviceSession {
         const toSend = new Uint8Array(APP_KEY_PREFIX.length + appPubKeyRaw.length);
         toSend.set(APP_KEY_PREFIX, 0);
         toSend.set(appPubKeyRaw, APP_KEY_PREFIX.length);
-        await this.controlPointChar.writeValue(toSend);
-
-        const devicePubKeyRaw = await new Promise((resolve, reject) => {
+        // Se escucha antes de escribir: el mando puede contestar antes de que termine la escritura.
+        const devicePubKey = new Promise((resolve, reject) => {
             const handler = (e) => {
                 const v = e.target.value;
                 if (!v || v.byteLength < 8 + 64) return;
@@ -134,6 +145,9 @@ class ZwiftPlayDeviceSession {
                 reject(new Error('Handshake timeout waiting for device public key'));
             }, 10000);
         });
+        devicePubKey.catch(() => {}); // Si falla la escritura, nadie llega a esperarla.
+        await this.controlPointChar.writeValue(toSend);
+        const devicePubKeyRaw = await devicePubKey;
 
         const appPubKeyCrypto = await crypto.subtle.importKey(
             'raw',
@@ -207,13 +221,18 @@ class ZwiftPlayDeviceSession {
         }
     }
 
-    disconnect() {
+    /** Suelta los listeners sin tocar la conexión. */
+    release() {
         if (this.measurementChar && this.handleMeasurementBound) {
             this.measurementChar.removeEventListener('characteristicvaluechanged', this.handleMeasurementBound);
         }
         if (this.commandResponseChar && this.handleIndicationBound) {
             this.commandResponseChar.removeEventListener('characteristicvaluechanged', this.handleIndicationBound);
         }
+    }
+
+    disconnect() {
+        this.release();
         if (this.device && this.device.gatt && this.device.gatt.connected) {
             this.device.gatt.disconnect();
         }
@@ -238,14 +257,38 @@ function pointToUncompressed(xy64) {
 }
 
 /**
- * Zwift Play manager: one or two device sessions, merged button events
+ * Gestor de los mandos: uno o dos a la vez, con sus botones juntos.
+ * Un mando que se cae se reintenta sin límite mientras el otro sigue funcionando.
  */
 export class ZwiftPlayManager {
     constructor() {
         this.state = ZWIFT_PLAY_STATE.DISCONNECTED;
         this.sessions = [];
+        this.lost = new Map(); // BluetoothDevice → su bucle de reconexión
+        this.reconnectDelays = undefined; // Las de reconnect.js
+        this.retryWait = createRetryWait();
         this.onStateChange = null;
         this.onButton = null;
+        this.cachedDevices = this.loadCachedDevices();
+    }
+
+    /** El arranque de la app solo intenta reconectar si hay algún mando guardado. */
+    get cachedDevice() {
+        return this.cachedDevices[0] || null;
+    }
+
+    loadCachedDevices() {
+        try {
+            const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || '[]');
+            return Array.isArray(cached) ? cached : [];
+        } catch {
+            return [];
+        }
+    }
+
+    saveCachedDevice({ id, name }) {
+        this.cachedDevices = [{ id, name }, ...this.cachedDevices.filter((cached) => cached.id !== id)].slice(0, 2);
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify(this.cachedDevices)); } catch { /* sin caché, se vincula a mano */ }
     }
 
     setState(s) {
@@ -253,118 +296,149 @@ export class ZwiftPlayManager {
         if (this.onStateChange) this.onStateChange(s);
     }
 
+    /** El estado que corresponde a los mandos que hay ahora. */
+    settleState() {
+        if (this.sessions.length) this.setState(ZWIFT_PLAY_STATE.CONNECTED);
+        else this.setState(this.lost.size ? ZWIFT_PLAY_STATE.RECONNECTING : ZWIFT_PLAY_STATE.DISCONNECTED);
+    }
+
     isConnected() {
         return this.state === ZWIFT_PLAY_STATE.CONNECTED && this.sessions.length > 0;
     }
 
-    async connect() {
+    /** Un intento completo de conexión; `isCurrent` descarta el que termina cuando ya no toca. */
+    async openSession(device, isCurrent = () => true) {
+        const session = new ZwiftPlayDeviceSession(device);
+        session.onButton = (ev) => {
+            if (this.onButton) this.onButton(ev);
+        };
+        try {
+            await session.connect();
+            if (!isCurrent()) throw new Error('Intento de conexión abandonado');
+        } catch (error) {
+            session.release();
+            throw error;
+        }
+        session.handleDisconnectedBound = () => this.handleDisconnected(session);
+        device.addEventListener('gattserverdisconnected', session.handleDisconnectedBound);
+        this.sessions.push(session);
+        return session;
+    }
+
+    async pair(requestOptions) {
         if (!navigator.bluetooth) {
             throw new Error('Web Bluetooth no disponible');
         }
-        // Abrir selector SIN tocar la UI: si hacemos setState aquí, el re-render puede cerrar el cuadro del navegador
-        const devicePromise = navigator.bluetooth.requestDevice({
-            filters: [
-                { name: 'Zwift Play' },
-                { name: 'Zwift Click' },
-                { namePrefix: 'Zwift' },
-                { services: [ZWIFT_PLAY_SERVICE] },
-            ],
-            optionalServices: [ZWIFT_PLAY_SERVICE],
-        });
         try {
-            const device = await devicePromise;
+            // Abrir selector SIN tocar la UI: si hacemos setState aquí, el re-render puede cerrar el cuadro del navegador
+            const device = await navigator.bluetooth.requestDevice({ ...requestOptions, optionalServices: [ZWIFT_PLAY_SERVICE] });
+            if (this.sessions.some((s) => s.device === device)) {
+                throw new Error('Ese mando ya está conectado');
+            }
+            this.lost.delete(device); // Si se estaba reintentando, manda el usuario.
             this.setState(ZWIFT_PLAY_STATE.CONNECTING);
-            const session = new ZwiftPlayDeviceSession(device);
-            session.onButton = (ev) => {
-                if (this.onButton) this.onButton(ev);
-            };
-            await session.connect();
-            this.sessions.push(session);
-            device.addEventListener('gattserverdisconnected', () => this.handleDisconnected(session));
-            this.setState(ZWIFT_PLAY_STATE.CONNECTED);
-            log('One Zwift Play controller connected');
+            await this.openSession(device);
+            this.saveCachedDevice(device);
+            log('Zwift Play controller connected', this.sessions.length);
             return device;
-        } catch (err) {
-            this.setState(ZWIFT_PLAY_STATE.DISCONNECTED);
-            throw err;
+        } finally {
+            this.settleState();
         }
+    }
+
+    connect() {
+        return this.pair({ filters: REQUEST_FILTERS });
     }
 
     /**
      * Conectar mostrando todos los dispositivos BLE (fallback si el filtro no encuentra el mando).
      * El usuario debe elegir el dispositivo "Zwift Play" de la lista.
      */
-    async connectAcceptAll() {
-        if (!navigator.bluetooth) {
-            throw new Error('Web Bluetooth no disponible');
-        }
-        const devicePromise = navigator.bluetooth.requestDevice({
-            acceptAllDevices: true,
-            optionalServices: [ZWIFT_PLAY_SERVICE],
-        });
-        try {
-            const device = await devicePromise;
-            this.setState(ZWIFT_PLAY_STATE.CONNECTING);
-            const session = new ZwiftPlayDeviceSession(device);
-            session.onButton = (ev) => {
-                if (this.onButton) this.onButton(ev);
-            };
-            await session.connect();
-            this.sessions.push(session);
-            device.addEventListener('gattserverdisconnected', () => this.handleDisconnected(session));
-            this.setState(ZWIFT_PLAY_STATE.CONNECTED);
-            log('One Zwift Play controller connected (acceptAll)');
-            return device;
-        } catch (err) {
-            this.setState(ZWIFT_PLAY_STATE.DISCONNECTED);
-            throw err;
-        }
+    connectAcceptAll() {
+        return this.pair({ acceptAllDevices: true });
     }
 
     async connectSecond() {
-        if (!navigator.bluetooth || this.sessions.length === 0) return null;
-        const devicePromise = navigator.bluetooth.requestDevice({
-            filters: [
-                { name: 'Zwift Play' },
-                { name: 'Zwift Click' },
-                { namePrefix: 'Zwift' },
-                { services: [ZWIFT_PLAY_SERVICE] },
-            ],
-            optionalServices: [ZWIFT_PLAY_SERVICE],
-        });
-        try {
-            const device = await devicePromise;
-            this.setState(ZWIFT_PLAY_STATE.CONNECTING);
-            if (this.sessions.some((s) => s.device === device)) {
-                throw new Error('Ese mando ya está conectado');
-            }
-            const session = new ZwiftPlayDeviceSession(device);
-            session.onButton = (ev) => {
-                if (this.onButton) this.onButton(ev);
-            };
-            await session.connect();
-            this.sessions.push(session);
-            device.addEventListener('gattserverdisconnected', () => this.handleDisconnected(session));
-            this.setState(ZWIFT_PLAY_STATE.CONNECTED);
-            log('Second Zwift Play controller connected');
-            return device;
-        } catch (err) {
-            this.setState(ZWIFT_PLAY_STATE.CONNECTED);
-            throw err;
-        }
+        if (this.sessions.length === 0) return null;
+        return this.pair({ filters: REQUEST_FILTERS });
     }
 
-    handleDisconnected(session) {
-        this.sessions = this.sessions.filter((s) => s !== session);
-        session.disconnect();
-        if (this.sessions.length === 0) {
-            this.setState(ZWIFT_PLAY_STATE.DISCONNECTED);
+    /** Al abrir la app: mandos ya vinculados, sin selector. Devuelve null si no se conecta ninguno. */
+    async reconnectSilently() {
+        if (!this.cachedDevices.length || !navigator.bluetooth?.getDevices) return null;
+        const known = new Set(this.cachedDevices.map((cached) => cached.id));
+        const devices = (await navigator.bluetooth.getDevices()).filter((device) => known.has(device.id));
+        let connected = null;
+        for (const device of devices) {
+            if (this.sessions.some((s) => s.device === device) || this.lost.has(device)) continue;
+            let current = true;
+            try {
+                await withTimeout(this.openSession(device, () => current), ATTEMPT_TIMEOUT_MS, () => {
+                    current = false;
+                    device.gatt?.disconnect();
+                });
+                connected = device;
+            } catch (error) {
+                log('Silent reconnect failed', device.name, error);
+            }
         }
+        if (connected) this.settleState();
+        return connected;
+    }
+
+    async handleDisconnected(session) {
+        if (!this.sessions.includes(session)) return;
+        this.dropSession(session);
+        const { device } = session;
+        const loop = { attempt: 0 };
+        this.lost.set(device, loop);
+        this.settleState();
+        const superseded = () => this.lost.get(device) !== loop;
+        const cancelAttempt = () => {
+            loop.attempt++; // El intento en curso deja de valer aunque termine bien.
+            if (superseded()) return;
+            try { device.gatt?.disconnect(); } catch { /* nada que cancelar */ }
+        };
+        const reconnected = await reconnectWithBackoff({
+            connect: () => {
+                const attempt = ++loop.attempt;
+                return this.openSession(device, () => !superseded() && attempt === loop.attempt);
+            },
+            shouldStop: superseded,
+            delays: this.reconnectDelays,
+            forever: true,
+            attemptTimeoutMs: ATTEMPT_TIMEOUT_MS,
+            wait: this.retryWait.wait,
+            onFailure: (attempt, error) => {
+                log('Reconnect attempt failed', attempt, error);
+                cancelAttempt();
+            },
+            onAttemptTimeout: cancelAttempt,
+        });
+        if (!reconnected) return;
+        this.lost.delete(device);
+        this.settleState();
+    }
+
+    /** Reintenta ya si hay una espera en curso (al volver a la pestaña). */
+    retryNow() {
+        this.retryWait.skip();
+    }
+
+    dropSession(session) {
+        this.sessions = this.sessions.filter((s) => s !== session);
+        session.device.removeEventListener('gattserverdisconnected', session.handleDisconnectedBound);
+        session.release();
     }
 
     disconnect() {
-        this.sessions.forEach((s) => s.disconnect());
-        this.sessions = [];
+        const waiting = [...this.lost.keys()];
+        this.lost.clear();
+        [...this.sessions].forEach((session) => {
+            this.dropSession(session);
+            session.disconnect();
+        });
+        waiting.forEach((device) => { try { device.gatt?.disconnect(); } catch { /* nada que cancelar */ } });
         this.setState(ZWIFT_PLAY_STATE.DISCONNECTED);
     }
 }

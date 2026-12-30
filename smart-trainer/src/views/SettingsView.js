@@ -417,7 +417,12 @@ export function SettingsView({ state, onSave }) {
                 text: `Conectado (${count} mando${count > 1 ? 's' : ''})`,
                 styles: { color: colors.primary, fontWeight: typography.weights.medium },
             }));
-            if (count === 1) {
+            if (state.zwiftPlayManager.lost.size) {
+                zwiftRow.appendChild(createElement('span', {
+                    text: '— Reconectando el otro mando…',
+                    styles: { fontSize: typography.sizes.sm, color: colors.textMuted },
+                }));
+            } else if (count === 1) {
                 zwiftRow.appendChild(createElement('span', {
                     text: '— Vincula el otro mando (flechas o botones) para usar ambos en el juego.',
                     styles: { fontSize: typography.sizes.sm, color: colors.textMuted },
@@ -439,6 +444,16 @@ export function SettingsView({ state, onSave }) {
                 className: 'settings-zwift-btn',
                 styles: { ...baseStyles.button, padding: `${spacing.sm} ${spacing.md}` },
                 text: 'Desconectar',
+                events: {
+                    click: () => state.zwiftPlayManager.disconnect(),
+                },
+            }));
+        } else if (state.zwiftPlayState === ZWIFT_PLAY_STATE.RECONNECTING) {
+            zwiftRow.appendChild(createElement('span', { text: 'Reconectando mandos… Enciéndelos si se han apagado.', styles: { color: colors.textMuted } }));
+            zwiftRow.appendChild(button({
+                className: 'settings-zwift-btn',
+                styles: { ...baseStyles.button, padding: `${spacing.sm} ${spacing.md}` },
+                text: 'Dejar de intentarlo',
                 events: {
                     click: () => state.zwiftPlayManager.disconnect(),
                 },
