@@ -877,6 +877,7 @@ export function ExpeditionView({
         applyHudExtras();
         applyResponsiveLayout();
         await rendererReady;
+        if (viewClosed) return;
         renderer?.setCameraMode?.(visualSettings.camera);
         renderer?.setQuality?.(visualSettings.quality);
         briefing.style.display = 'none';
@@ -893,6 +894,8 @@ export function ExpeditionView({
             await clearActiveSession().catch(() => null);
             state.recoveredSession = null;
         }
+        // Si se ha salido durante la espera, una sesión nueva se quedaría mandando al rodillo sin pantalla que la pare.
+        if (viewClosed) return;
         controller = new SessionController({
             bluetoothManager: isDemo ? null : state.bluetoothManager,
             capabilities: state.deviceCapabilities,

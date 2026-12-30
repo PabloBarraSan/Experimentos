@@ -26,7 +26,8 @@ LOS DIEZ
 
 DEL VÍDEO Y LAS RESPUESTAS
 - Bucle de caos: npm run flujo. Doce pantallas con red normal y sin red, y cuatro con la primera descarga de cada modelo 3D cortada. El 30-dic
-  sacó un fallo antiguo: recargar en «preparar» o en la expedición dejaba la pantalla en blanco (arreglado).
+  sacó un fallo antiguo: recargar en «preparar» o en la expedición dejaba la pantalla en blanco (arreglado). También hace la expedición en
+  demo, y la abandona a media carga: sin la guarda de ExpeditionView, la sesión arrancaba ya fuera de la pantalla.
 - Hermanos de un arreglo: del reintento sin rendirse del pulsómetro (e7ce596). El rodillo sí reintenta, pero se rinde a los ~2,5 min y no
   detecta el corte que el navegador no avisa; los mandos Zwift Play no se reconectan solos. Sin tocar: hay que probarlo con los aparatos.
 
