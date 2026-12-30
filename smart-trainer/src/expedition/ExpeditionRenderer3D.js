@@ -5,6 +5,7 @@ import { createProfileRibbon, createAsphaltTextures, createGravelTexture, ASPHAL
 import { createStartGate, placeOnRoute, createSummitBeacon, createFence, createCabin, createRoadPosts } from './scene/props.js';
 import { createPostProcessing } from './scene/post.js';
 import { createPrecipitation } from './scene/weather.js';
+import { drawnGap } from '../game/RivalService.js';
 import { createCyclist, animateCyclist, updateRiderStance, visualCadence, RIDER_POSITIONS, DEFAULT_RIDER_POSITION, BIKE } from './Cyclist.js';
 import { placeOnRoad, createPlacement, ROAD_LIFT, ROAD_CROWN } from './roadPlacement.js';
 import { stepSpeed } from '../ride/RidePhysics.js';
@@ -775,9 +776,14 @@ class ExpeditionRenderer3D {
             });
             duel.distance += delta * duel.speed;
             this.ghost.crankAngle += delta * 85 * Math.PI * 2 / 60;
+        } else {
+            // En pausa los dos se quedan parados igual: reanudar no regala metros a nadie.
+            duel.speed = this.playerSpeed;
+            duel.distance += delta * duel.speed;
         }
+        const drawn = this.visualDistance - drawnGap(this.visualDistance - duel.distance);
         this.ghost.wheelAngle = (this.ghost.wheelAngle || 0) + (active ? wheelStep(delta, duel.speed) : 0);
-        this.placeCyclist(this.ghost, duel.distance, DUEL_LANE, duel.speed, delta);
+        this.placeCyclist(this.ghost, drawn, DUEL_LANE, duel.speed, delta);
         this.ghost.effort = duelPower / this.ftp;
         updateRiderStance(this.ghost, { grade: this.gradeAt(duel.distance), cadence: 85, power: duelPower, effort: this.ghost.effort, dt: delta });
         animateCyclist(this.ghost, this.ghost.crankAngle, duel.speed, 0.5, active, this.ghost.wheelAngle);

@@ -8,7 +8,7 @@ import { clearActiveSession, closeOrphanDraft, mapSessions } from '../storage/se
 import { getCoachingState, getHeartRateZone } from '../game/CoachingEngine.js';
 import { AudioCueService } from '../game/AudioCueService.js';
 import {
-    compareSeries, pickRival, rivalPower, seriesRecord, shortDate, summarizeSeries, summarizeSession, traceAt,
+    compareSeries, pickRival, pulseCounts, rivalPower, seriesRecord, shortDate, summarizeSeries, summarizeSession, traceAt,
 } from '../game/RivalService.js';
 import { createWorkoutControls } from './workoutControls.js';
 import './expedition-hud.css';
@@ -658,7 +658,9 @@ export function ExpeditionView({
         deviceAlert.style.top = `${Math.round(below * scale)}px`;
         // Botones y minimapa cuelgan por debajo de las cifras: nunca las tapan.
         const promptHeight = compact ? 74 : 48;
-        visualControls.style.top = `${Math.round(((below + promptHeight) * scale) / chromeScale)}px`;
+        // En móvil ocupan todo el ancho: van por debajo del panel del rival.
+        const duelBottom = compact && duelPanel.visible ? leftTop + duelPanel.element.offsetHeight + 10 : 0;
+        visualControls.style.top = `${Math.round((Math.max(below + promptHeight, duelBottom) * scale) / chromeScale)}px`;
         visualControls.style.right = `${margin}px`;
         const cardBottom = seriesCard.visible ? card.offsetTop + card.offsetHeight : 0;
         miniMap.element.style.top = `${Math.max(cardBottom, Math.round(visualControls.getBoundingClientRect().bottom / scale)) + 10}px`;
@@ -925,7 +927,7 @@ export function ExpeditionView({
             if (viewClosed) return;
             history = sessions.filter((session) => session.id !== controller.session?.id);
             // El modo visual compatible (sin 3D) no mide distancias: ahí no hay duelo.
-            rival = visualSettings.duel === false || !renderer?.getDuelGap ? null : pickRival(planSeries(), history);
+            rival = visualSettings.duel === false || !renderer?.getDuelGap ? null : pickRival(planSeries(), history, planFtp);
             // Si el entrenamiento empieza por una serie, el duelo arranca en cuanto hay rival.
             if (lastBlock && !duel) startDuel(lastBlock);
             applyResponsiveLayout();
@@ -1050,8 +1052,9 @@ export function ExpeditionView({
             return;
         }
         const point = traceAt(duel.past.trace, elapsed);
-        renderer?.update({ duelPower: rivalPower(point, lastHeartRate), duelSeries: duel.index });
-        const beats = lastHeartRate && point.heartRate ? Math.round(lastHeartRate - point.heartRate) : null;
+        const heartRate = pulseCounts(duel.limit) ? lastHeartRate : null;
+        renderer?.update({ duelPower: rivalPower(point, heartRate), duelSeries: duel.index });
+        const beats = heartRate && point.heartRate ? Math.round(heartRate - point.heartRate) : null;
         duel.gap = renderer.getDuelGap() ?? 0;
         duel.elapsed = elapsed;
         duelPanel.showGap(shortDate(rival.date), duel.gap, beats === null
