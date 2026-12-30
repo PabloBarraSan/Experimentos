@@ -1,17 +1,10 @@
 import { colors, typography } from '../utils/theme.js';
-import { createElement, div, formatTime } from '../utils/dom.js';
+import { createElement, div } from '../utils/dom.js';
 import { BLOCK_TYPES, expandBlocks } from '../workouts/model.js';
+import { TARGET_MARGIN } from './hudFocus.js';
 
 // Bloques que cuentan como "vuelta" de trabajo (los demás solo se registran).
 const WORK_TYPES = new Set([BLOCK_TYPES.INTERVAL, BLOCK_TYPES.STEADY, BLOCK_TYPES.RAMP]);
-
-function zoneColor(percent) {
-    if (percent < 55) return '#5f8fb4';
-    if (percent < 76) return '#4fcf9a';
-    if (percent < 91) return '#f2cc4a';
-    if (percent < 106) return '#ff9a3c';
-    return '#ff5a4d';
-}
 
 // Intensidad del bloque en % del FTP: los objetivos en vatios absolutos se pasan a % y los libres (tests) cuentan como 100 %.
 function blockPercent(block, ftp = 0) {
@@ -22,7 +15,7 @@ function blockPercent(block, ftp = 0) {
     return { start, end, mean: (start + end) / 2 };
 }
 
-function targetWatts(block, ftp) {
+export function targetWatts(block, ftp) {
     if (block.targetType && block.targetType !== 'power_ftp') {
         return block.targetType === 'power_absolute' ? Math.round(block.targetValue) : null;
     }
@@ -69,7 +62,7 @@ export class LapTracker {
         // Los primeros segundos son transición: no penalizan el tiempo en zona.
         if (targetPower > 0 && blockElapsed > 8) {
             lap.zoneCounted += 1;
-            if (Math.abs(power - targetPower) <= targetPower * 0.1) lap.zoneSamples += 1;
+            if (Math.abs(power - targetPower) <= targetPower * TARGET_MARGIN) lap.zoneSamples += 1;
         }
     }
 
@@ -100,7 +93,7 @@ export class LapTracker {
     }
 }
 
-// Perfil del entrenamiento (estilo TrainerRoad/Zwift) + qué toca ahora y después.
+// Perfil del entrenamiento (estilo TrainerRoad/Zwift): hecho, en curso y pendiente.
 export function createWorkoutStrip({ workout, ftp, totalDuration, blocks: expandedBlocks = null }) {
     // `blocks` ya expandidos (p. ej. tras alargar un bloque); si no, se expanden los del workout.
     const blocks = expandedBlocks || expandBlocks(workout.blocks || []);
@@ -113,14 +106,11 @@ export function createWorkoutStrip({ workout, ftp, totalDuration, blocks: expand
         const height = Math.max(14, Math.min(100, (top / maxPercent) * 100));
         const startHeight = Math.max(14, Math.min(100, (start / maxPercent) * 100));
         const endHeight = Math.max(14, Math.min(100, (end / maxPercent) * 100));
-        const color = zoneColor((start + end) / 2);
         const el = div({
             className: 'hud-seg',
             styles: {
                 flex: `${block.duration} 0 0`,
                 height: `${height}%`,
-                background: color,
-                color,
                 clipPath: start !== end
                     ? `polygon(0 ${100 - (startHeight / height) * 100}%, 100% ${100 - (endHeight / height) * 100}%, 100% 100%, 0 100%)`
                     : 'none',
@@ -132,115 +122,23 @@ export function createWorkoutStrip({ workout, ftp, totalDuration, blocks: expand
     const cursor = div({ className: 'hud-cursor', styles: { left: '0%' } });
     strip.appendChild(cursor);
 
-    const lapLabel = createElement('span', { text: '', className: 'hud-title' });
-    const lapAverage = createElement('span', { text: '', className: 'hud-num', styles: { fontSize: '15px', whiteSpace: 'nowrap' } });
-    const nextLabel = createElement('span', { text: '', className: 'hud-sub' });
-    const blockClock = createElement('span', {
-        text: '--:--',
-        className: 'hud-num hud-num--lg',
-        attrs: { 'aria-label': 'Tiempo restante del tramo' },
-        styles: { flex: '0 0 auto' },
-    });
-    const info = div({
-        styles: {
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px',
-            fontSize: '11px', width: '100%',
-        },
-        children: [
-            div({
-                styles: { display: 'grid', gap: '3px', minWidth: 0, flex: '1 1 auto' },
-                children: [
-                    div({ styles: { display: 'flex', gap: '9px', alignItems: 'baseline', minWidth: 0 }, children: [lapLabel, lapAverage] }),
-                    nextLabel,
-                ],
-            }),
-            blockClock,
-        ],
-    });
     const element = div({
         className: 'hud-panel hud-workout',
-        styles: { width: 'min(460px, 90vw)', '--hud-delay': '0.15s' },
-        children: [info, strip],
+        styles: { '--hud-delay': '0.15s' },
+        children: [strip],
     });
 
-    let activeIndex = -1;
     return {
         element,
-        setBlock(block, index) {
-            activeIndex = index;
+        setBlock(_block, index) {
             segments.forEach((segment, position) => {
                 segment.classList.toggle('is-active', position === index);
                 segment.classList.toggle('is-done', position < index);
             });
-            lapLabel.textContent = describeLap(block);
-            element.style.setProperty('--hud-accent', zoneColor(blockPercent(block, ftp).mean));
-            const next = blocks[index + 1];
-            if (next) {
-                const watts = targetWatts(next, ftp);
-                const kind = next.type === BLOCK_TYPES.REST ? 'Descanso' : next.type === BLOCK_TYPES.INTERVAL ? 'Esfuerzo' : next.type === BLOCK_TYPES.COOLDOWN ? 'Vuelta a la calma' : 'Ritmo';
-                nextLabel.textContent = `Siguiente → ${kind} ${formatTime(next.duration)}${watts ? ` · ${watts} W` : ''}`;
-            } else {
-                nextLabel.textContent = 'ÚLTIMO TRAMO';
-            }
-        },
-        setBlockRemaining(seconds) {
-            blockClock.textContent = formatTime(Math.max(0, seconds));
-            blockClock.style.color = seconds <= 10 ? '#ffd379' : '';
         },
         setProgress(elapsed) {
             cursor.style.left = `${Math.max(0, Math.min(100, (elapsed / totalDuration) * 100))}%`;
         },
-        setAverage(average) {
-            if (!average || !average.target) {
-                lapAverage.textContent = '';
-                return;
-            }
-            const ratio = average.power / average.target;
-            lapAverage.textContent = `MEDIA ${Math.round(average.power)} W · ${Math.round(ratio * 100)}%`;
-            lapAverage.style.color = Math.abs(ratio - 1) <= 0.05 ? '#63e0b5' : Math.abs(ratio - 1) <= 0.1 ? '#ffd379' : '#ff8a6b';
-        },
-        get activeIndex() { return activeIndex; },
-    };
-}
-
-// Aviso al cerrar una serie/vuelta con su media y tiempo en zona.
-export function createLapToast() {
-    const title = createElement('div', { styles: { fontSize: '11px', letterSpacing: '1.2px', fontWeight: 800, color: 'rgba(255,255,255,.66)' } });
-    const main = createElement('div', { className: 'hud-num hud-num--lg', styles: { margin: '6px 0 4px' } });
-    const detail = createElement('div', { styles: { fontSize: '12px', color: 'rgba(255,255,255,.72)' } });
-    const element = div({
-        className: 'hud-panel hud-toast',
-        styles: {
-            position: 'absolute', left: '50%', top: '150px', transform: 'translate(-50%, -8px)', animation: 'none',
-            padding: '12px 20px', textAlign: 'center', opacity: '0', pointerEvents: 'none',
-            transition: 'opacity .3s ease, transform .3s ease', minWidth: '220px',
-        },
-        children: [title, main, detail],
-    });
-    let timeout = null;
-    return {
-        element,
-        setCompact(compact) {
-            element.style.top = compact ? '216px' : '150px';
-        },
-        show(summary) {
-            title.textContent = `${summary.label} COMPLETADA`;
-            main.textContent = `${summary.avgPower} W`;
-            const parts = [];
-            if (summary.percent != null) parts.push(`${summary.percent}% del objetivo`);
-            if (summary.zonePercent != null) parts.push(`${summary.zonePercent}% en zona`);
-            detail.textContent = parts.join(' · ');
-            const good = summary.percent != null && Math.abs(summary.percent - 100) <= 5;
-            main.style.color = good ? '#63e0b5' : Math.abs((summary.percent ?? 100) - 100) <= 10 ? '#ffd379' : '#ff8a6b';
-            element.style.opacity = '1';
-            element.style.transform = 'translate(-50%, 0)';
-            clearTimeout(timeout);
-            timeout = setTimeout(() => {
-                element.style.opacity = '0';
-                element.style.transform = 'translate(-50%, -8px)';
-            }, 6000);
-        },
-        destroy() { clearTimeout(timeout); },
     };
 }
 
@@ -266,10 +164,6 @@ export function createRacePanel() {
             list.style.display = showList ? 'grid' : 'none';
             element.style.opacity = mode === 'hidden' ? '0' : '1';
             lastKey = '';
-        },
-        setCompact(compact) {
-            element.style.left = compact ? '12px' : '18px';
-            element.style.top = compact ? '60px' : '64px';
         },
         setEnabled(enabled) {
             element.style.display = enabled ? 'block' : 'none';

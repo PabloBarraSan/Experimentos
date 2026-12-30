@@ -12,12 +12,13 @@ import { createWorkoutControls } from './workoutControls.js';
 import './expedition-hud.css';
 import { createSessionResult } from '../components/SessionResult.js';
 import { createFitnessTestResultPanel } from '../components/FitnessTestResultPanel.js';
-import { LapTracker, createClimbProfile, createLapToast, createMiniMap, createRacePanel, createWorkoutStrip } from './expeditionHud.js';
+import { LapTracker, createClimbProfile, createMiniMap, createRacePanel, createWorkoutStrip, targetWatts } from './expeditionHud.js';
+import { blockTitle, createFocusPanel, createSeriesCard } from './hudFocus.js';
 import { createAmbientAudio } from '../ride/AmbientAudio.js';
 import { getSoundPrefs, saveSoundPrefs } from '../storage/settings.js';
 import { expandBlocks, BLOCK_TYPES } from '../workouts/model.js';
 import { loadVisualSettings, saveVisualSettings } from '../expedition/visualSettings.js';
-import { LANDSCAPES, landscapeFor } from '../expedition/landscapes.js';
+import { LANDSCAPES, landscapeFor, workoutSeries } from '../expedition/landscapes.js';
 import { summarizeIntensity } from '../session/intensitySummary.js';
 import { createSessionFeedbackPanel } from '../components/SessionFeedbackPanel.js';
 
@@ -117,54 +118,12 @@ export function ExpeditionView({
     container.classList.add('exp-hud');
     container.appendChild(hud);
 
-    const top = div({
-        styles: {
-            display: 'grid',
-            gridTemplateColumns: '1fr auto 1fr',
-            alignItems: 'start',
-            gap: spacing.md,
-        },
-    });
-    const blockLabel = createElement('div', {
-        text: 'PREPARANDO RUTA',
-        styles: {
-            justifySelf: 'start',
-            padding: '8px 12px',
-            borderRadius: '999px',
-            background: 'linear-gradient(135deg, rgba(7,14,18,.76), rgba(19,53,49,.62))',
-            border: '1px solid rgba(255,255,255,.12)',
-            fontSize: typography.sizes.xs,
-            fontWeight: 800,
-            letterSpacing: '1px',
-        },
-    });
-    const timer = createElement('div', {
-        text: formatTime(totalDuration),
-        attrs: { 'aria-label': 'Tiempo restante' },
-        styles: {
-            padding: '10px 18px',
-            borderRadius: '16px',
-            background: 'rgba(7,9,14,.78)',
-            border: '1px solid rgba(255,255,255,.14)',
-            fontFamily: typography.fontMono,
-            fontSize: '24px',
-            fontWeight: 700,
-        },
-    });
-    const clockStack = div({
-        styles: {
-            justifySelf: 'center',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '7px',
-        },
-        children: [timer],
-    });
     const modeLabel = createElement('div', {
         text: isDemo ? 'MODO DEMO' : 'D100 · ERG',
         styles: {
-            justifySelf: 'end',
+            position: 'absolute',
+            left: '18px',
+            top: '18px',
             padding: '4px 9px',
             borderRadius: '999px',
             background: isDemo ? 'rgba(255,204,0,.12)' : 'rgba(0,212,170,.1)',
@@ -175,10 +134,10 @@ export function ExpeditionView({
             opacity: '.8',
         },
     });
-    // El nombre del tramo ya sale en el panel del entrenamiento: arriba solo quedan las cifras.
-    blockLabel.style.visibility = 'hidden';
-    top.append(blockLabel, clockStack, modeLabel);
-    hud.appendChild(top);
+    // Panel principal (potencia u objetivo siguiente, tiempo del bloque y pulso) y resultado de la última serie.
+    const focusPanel = createFocusPanel();
+    const seriesCard = createSeriesCard();
+    hud.append(focusPanel.element, modeLabel, seriesCard.element);
 
     const stagePrompt = createElement('div', {
         text: 'Alcanza al guía y entra en ritmo',
@@ -191,10 +150,10 @@ export function ExpeditionView({
             borderRadius: '12px',
             color: 'rgba(255,255,255,.86)',
             background: 'rgba(5,12,16,.76)',
-            fontSize: typography.sizes.sm,
+            fontSize: '18px',
             fontWeight: 700,
             letterSpacing: '.3px',
-            maxWidth: 'min(540px, 72vw)',
+            maxWidth: 'min(640px, 82vw)',
             textAlign: 'center',
             opacity: '0',
             transition: 'opacity .28s ease, transform .28s ease',
@@ -223,129 +182,46 @@ export function ExpeditionView({
     });
     container.appendChild(deviceAlert);
 
-    const routeProgress = div({
-        styles: {
-            width: 'min(320px, 42vw)',
-            height: '3px',
-            borderRadius: '999px',
-            overflow: 'hidden',
-            background: 'rgba(5,12,16,.4)',
-        },
-    });
-    const routeProgressFill = div({
-        styles: {
-            width: '0%',
-            height: '100%',
-            borderRadius: '999px',
-            background: 'linear-gradient(90deg, #63e0b5, #ffd379)',
-            boxShadow: '0 0 16px rgba(99,224,181,.6)',
-            transition: 'width .5s ease',
-        },
-    });
-    routeProgress.appendChild(routeProgressFill);
-    clockStack.appendChild(routeProgress);
-
     const bottom = div({
-        styles: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' },
+        styles: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', marginTop: 'auto' },
     });
-    // Medidor de potencia (barra superior): relleno del color de la zona, banda ±5 % y marca del objetivo.
-    const flowBar = div({
-        className: 'hud-gauge',
-        attrs: {
-            'aria-label': 'Potencia actual, escala hasta el doble del objetivo',
-            title: 'Potencia · la marca indica el objetivo',
-        },
-    });
-    const flowFill = div({ className: 'hud-gauge__fill' });
-    const targetMarker = div({ className: 'hud-gauge__target', attrs: { title: 'Potencia objetivo' } });
-    const targetBand = div({ className: 'hud-gauge__band', attrs: { title: 'Zona objetivo ±5%' } });
-    flowBar.append(targetBand, flowFill, targetMarker);
-    // Panel inferior fino (consejo y barra de potencia): las cifras van arriba y el centro queda libre para la carretera.
-    const metrics = div({
-        attrs: { 'data-hud-mode': visualSettings.hud },
-        styles: {
-            width: 'min(440px, 86vw)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-            padding: '8px 14px 9px',
-            borderRadius: '16px',
-            background: 'linear-gradient(145deg, rgba(6,13,17,.84), rgba(11,25,28,.7))',
-            border: '1px solid rgba(255,255,255,.11)',
-            boxShadow: '0 10px 30px rgba(0,0,0,.28)',
-        },
-    });
-    const actualPower = createElement('strong', { text: '0', className: 'hud-num hud-num--xl' });
-    const targetPower = createElement('span', { text: 'Objetivo -- W', className: 'hud-sub' });
-    const zoneChip = createElement('span', { text: 'Z1', className: 'hud-zone' });
-    const heartIcon = createElement('span', { className: 'hud-heart', attrs: { 'aria-hidden': 'true' } });
-    const actualHeartRate = createElement('strong', { text: '--', className: 'hud-num hud-num--lg', styles: { color: '#ff7893' } });
-    const actualCadence = createElement('strong', { text: '0', className: 'hud-num hud-num--lg' });
-    const targetCadence = createElement('span', { text: '', className: 'hud-sub' });
-    const combo = createElement('span', { text: 'FLOW 0%', styles: { color: colors.primary, fontSize: '11px', fontWeight: 800 } });
+    hud.appendChild(bottom);
+
+    // Detalle del modo «Completo»: consejo, media del bloque, cadencia, Flow y fantasma.
     const coach = createElement('strong', {
         text: 'Adapta el ritmo',
         className: 'hud-coach',
         attrs: { role: 'status', 'aria-live': 'polite' },
     });
-    const heartZone = createElement('span', { text: 'Sin pulso', className: 'hud-sub' });
-    const ghostDelta = createElement('span', { text: '', styles: { color: '#8ed9ff', fontSize: '12px', fontWeight: 800 } });
-    const unit = (text) => createElement('span', { text, className: 'hud-unit' });
-    // Cada cifra: etiqueta, valor con su unidad y una línea de contexto.
-    const stat = (label, valueRow, subEl, modifier = '') => div({
-        className: `hud-stat${modifier ? ` hud-stat--${modifier}` : ''}`,
-        children: [
-            createElement('span', { text: label, className: 'hud-label' }),
-            div({ className: 'hud-stat__value', children: valueRow }),
-            subEl,
-        ].filter(Boolean),
+    const lapAverage = createElement('span');
+    const actualCadence = createElement('span');
+    const combo = createElement('span', { text: 'FLOW 0%', styles: { color: colors.primary } });
+    const ghostDelta = createElement('span', { styles: { color: '#8ed9ff' } });
+    const coachRow = div({
+        className: 'hud-detail',
+        children: [coach, div({ className: 'hud-detail__row', children: [lapAverage, actualCadence, combo, ghostDelta] })],
     });
-    // Barra superior (como en Zwift): potencia, tiempo restante, pulso y cadencia de un vistazo.
-    timer.removeAttribute('style');
-    timer.className = 'hud-clock';
-    const metricValues = div({
-        className: 'hud-panel hud-topbar',
-        styles: { '--hud-delay': '0.05s' },
-        children: [
-            stat('Potencia', [actualPower, unit('W'), zoneChip], div({ styles: { display: 'grid', gap: '6px' }, children: [flowBar, targetPower] }), 'power'),
-            stat('Restante', [timer], null, 'clock'),
-            stat('Pulso', [heartIcon, actualHeartRate, unit('lpm')], heartZone),
-            stat('Cadencia', [actualCadence, unit('rpm')], targetCadence),
-        ],
-    });
-    clockStack.prepend(metricValues);
-    const contextValues = div({
-        styles: { display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap', color: 'rgba(255,255,255,.5)' },
-        children: [combo, ghostDelta],
-    });
-    metrics.append(coach, contextValues);
-    bottom.append(metrics);
-    hud.appendChild(bottom);
 
     // Perfil del entrenamiento, vueltas/series y clasificación del pelotón.
     let workoutStrip = createWorkoutStrip({ workout, ftp: state.settings.ftp, totalDuration });
     const lapTracker = new LapTracker();
-    const lapToast = createLapToast();
     const racePanel = createRacePanel();
     racePanel.setEnabled(visualSettings.rivals !== false);
     const miniMap = createMiniMap();
     const climbProfile = createClimbProfile();
-    // Un solo panel abajo: la barra del entrenamiento lleva debajo el consejo y la barra de potencia.
-    const coachRow = div({
-        styles: { display: 'grid', gap: '5px', paddingTop: '2px' },
-        children: [coach, contextValues],
-    });
     workoutStrip.element.append(coachRow);
-    metrics.style.display = 'none';
-    bottom.prepend(workoutStrip.element);
-    hud.append(lapToast.element, racePanel.element, miniMap.element, climbProfile.element);
-    routeProgress.style.display = 'none'; // el perfil del entrenamiento ya muestra el avance
+    bottom.append(workoutStrip.element);
+    hud.append(racePanel.element, miniMap.element, climbProfile.element);
     const applyHudExtras = () => {
-        racePanel.setMode(visualSettings.hud);
-        // Esencial: perfil del puerto; el minimapa solo en el modo completo.
-        miniMap.setMode(visualSettings.hud === 'full' ? 'full' : 'hidden');
-        climbProfile.setMode(visualSettings.hud);
-        workoutStrip.element.style.opacity = visualSettings.hud === 'hidden' ? '0' : '1';
+        // Esencial: solo el panel principal y el entrenamiento. Clasificación, mapa, puerto y detalle, en «Completo».
+        const extras = visualSettings.hud === 'full' ? 'full' : 'hidden';
+        racePanel.setMode(extras);
+        miniMap.setMode(extras);
+        climbProfile.setMode(extras);
+        coachRow.style.display = extras === 'full' ? '' : 'none';
+        const opacity = visualSettings.hud === 'hidden' ? '0' : '1';
+        for (const element of [focusPanel.element, seriesCard.element, modeLabel, workoutStrip.element]) element.style.opacity = opacity;
+        if (visualSettings.hud === 'hidden') stagePrompt.style.opacity = '0';
     };
     applyHudExtras();
 
@@ -418,6 +294,7 @@ export function ExpeditionView({
     const changeIntensity = (percent) => {
         const applied = controller?.setIntensity(percent) ?? percent;
         workoutControls.setIntensity(applied);
+        syncFocusBlock();
         // La ruta se replanifica con la nueva intensidad (la velocidad prevista cambia).
         if (routeSynced) {
             renderer?.syncWorkout?.({ powerScale: applied / 100, elapsed: latestTick?.totalElapsedTime || 0, force: true });
@@ -717,6 +594,7 @@ export function ExpeditionView({
     // La ruta sigue al entrenamiento en directo (bloques saltados o alargados, intensidad) una vez colocada al empezar.
     let routeSynced = false;
     let lastCountdownSecond = null;
+    let seriesCardTimeout = null;
     let previousCoachStatus = 'adapting';
     const reachedCheckpoints = new Set();
     const shownDecisions = new Set();
@@ -738,43 +616,44 @@ export function ExpeditionView({
         container.style.setProperty('--hud-scale', String(scale));
         container.style.setProperty('--hud-chrome-scale', String(chromeScale));
         const compact = window.innerWidth < 600;
-        // Si la barra superior de cifras llega hasta los botones (pantallas no muy anchas), estos y el minimapa bajan
-        // justo por debajo de ella. Las medidas de pantalla se pasan a px del HUD (sin zoom) dividiendo por la escala.
-        visualControls.style.top = '72px';
-        const crowded = metricValues.getBoundingClientRect().right + 12 > visualControls.getBoundingClientRect().left;
-        const topbarBottom = metricValues.getBoundingClientRect().bottom;
-        const belowTopbar = Math.round(topbarBottom / scale) + 8;
-        blockLabel.style.maxWidth = compact ? '126px' : '';
-        blockLabel.style.fontSize = compact ? '10px' : typography.sizes.xs;
-        modeLabel.style.maxWidth = compact ? '76px' : '';
-        modeLabel.style.textAlign = compact ? 'center' : '';
-        routeProgress.style.width = compact ? '42vw' : 'min(320px, 42vw)';
-        visualControls.style.top = crowded ? `${Math.max(112, Math.round(topbarBottom / chromeScale) + 8)}px` : '72px';
-        visualControls.style.right = compact ? '12px' : '18px';
-        visualControls.style.justifyContent = 'flex-end';
-        stagePrompt.style.top = `${Math.max(compact ? 142 : 112, belowTopbar)}px`;
-        racePanel.setCompact(compact);
-        lapToast.setCompact(compact);
-        stagePrompt.style.maxWidth = compact ? '82vw' : 'min(540px, 72vw)';
-        controls.style.right = compact ? '12px' : '18px';
+        // Las medidas de pantalla se pasan a px del HUD (sin zoom) dividiendo por la escala.
+        const focusRect = focusPanel.element.getBoundingClientRect();
+        const margin = compact ? 12 : 18;
+        let below = Math.round((focusPanel.element.offsetTop + focusPanel.element.offsetHeight)) + 10;
+        // En el móvil no queda hueco al lado del panel para la etiqueta del modo ni para la clasificación.
+        modeLabel.style.top = compact ? `${below}px` : '18px';
+        racePanel.element.style.left = `${margin}px`;
+        racePanel.element.style.top = `${compact ? below + 32 : below}px`;
+        // El resultado de la serie va al lado del panel principal; si no cabe, debajo.
+        const card = seriesCard.element;
+        card.style.top = `${focusPanel.element.offsetTop}px`;
+        card.style.right = `${margin}px`;
+        if (seriesCard.visible && card.getBoundingClientRect().left < focusRect.right + 10) {
+            card.style.top = `${below}px`;
+            if (compact) below += card.offsetHeight + 10; // en pantallas anchas el aviso cabe a su lado
+        }
+        stagePrompt.style.top = `${below}px`;
+        deviceAlert.style.top = `${Math.round(below * scale)}px`;
+        // Botones y minimapa cuelgan por debajo de las cifras: nunca las tapan.
+        const promptHeight = compact ? 74 : 48;
+        visualControls.style.top = `${Math.round(((below + promptHeight) * scale) / chromeScale)}px`;
+        visualControls.style.right = `${margin}px`;
+        const cardBottom = seriesCard.visible ? card.offsetTop + card.offsetHeight : 0;
+        miniMap.element.style.top = `${Math.max(cardBottom, Math.round(visualControls.getBoundingClientRect().bottom / scale)) + 10}px`;
+        miniMap.element.style.right = `${margin}px`;
         // Los controles (pausa y entrenamiento) suben por encima del panel inferior si se pisan con él.
+        controls.style.right = `${margin}px`;
         controls.style.bottom = '18px';
         const controlsRect = controls.getBoundingClientRect();
-        const panels = [workoutStrip.element, metrics].map((element) => element.getBoundingClientRect());
-        const overlaps = panels.some((rect) => rect.width > 0 && controlsRect.left < rect.right && controlsRect.top < rect.bottom);
+        const stripRect = workoutStrip.element.getBoundingClientRect();
+        const overlaps = stripRect.width > 0 && controlsRect.left < stripRect.right && controlsRect.top < stripRect.bottom;
         const aboveBottom = Math.round((window.innerHeight - bottom.getBoundingClientRect().top) / chromeScale) + 8;
         controls.style.bottom = compact || overlaps ? `${aboveBottom}px` : '18px';
-        metrics.style.width = compact ? 'calc(100vw - 24px)' : 'min(440px, 86vw)';
-        miniMap.element.style.top = crowded
-            ? `${Math.max(160, Math.round(visualControls.getBoundingClientRect().bottom / scale) + 10)}px`
-            : '124px';
-        miniMap.element.style.right = compact ? '12px' : '18px';
         // En móvil el perfil comparte esquina con los botones de pausa: se oculta. Si pisa el panel del entrenamiento,
         // sube por encima de él.
         climbProfile.element.style.display = compact ? 'none' : 'flex';
         climbProfile.element.style.bottom = '18px';
         const profileRect = climbProfile.element.getBoundingClientRect();
-        const stripRect = workoutStrip.element.getBoundingClientRect();
         const profileOverlaps = !compact && profileRect.right > stripRect.left && profileRect.top < stripRect.bottom;
         climbProfile.element.style.bottom = profileOverlaps ? `${bottom.offsetHeight + 26}px` : '18px';
         decisionButtons.style.gridTemplateColumns = compact ? '1fr' : 'repeat(3, 1fr)';
@@ -816,9 +695,10 @@ export function ExpeditionView({
         ambienceFrame = requestAnimationFrame(ambienceLoop);
     };
     ambienceFrame = requestAnimationFrame(ambienceLoop);
-    // El alto del panel inferior cambia con el contenido: los botones deben flotar siempre por encima.
+    // El alto de los paneles cambia con el contenido: avisos y botones se recolocan para no pisarlos.
     const bottomObserver = typeof window.ResizeObserver === 'function' ? new window.ResizeObserver(applyResponsiveLayout) : null;
     bottomObserver?.observe(bottom);
+    bottomObserver?.observe(focusPanel.element);
 
     async function initializeRenderer() {
         try {
@@ -867,16 +747,6 @@ export function ExpeditionView({
         visualSettings.rivals = rivalsSelect.select.value !== 'off';
         saveVisualSettings(visualSettings);
         sizeButton.textContent = `TAMAÑO · ${hudSizeLabel(visualSettings.hudSize)}`;
-        applyHudMode(visualSettings.hud, {
-            top,
-            stagePrompt,
-            routeProgress,
-            flowBar,
-            metrics,
-            actualCadence,
-            combo,
-            contextValues,
-        });
         applyHudExtras();
         applyResponsiveLayout();
         await rendererReady;
@@ -886,7 +756,7 @@ export function ExpeditionView({
         briefing.style.display = 'none';
         audio.unlock();
         ghostSession = await getPersonalGhost(mission).catch(() => null);
-        ghostDelta.textContent = ghostSession ? 'GHOST · MEJOR MARCA' : 'SIN GHOST COMPATIBLE';
+        ghostDelta.textContent = ghostSession ? 'GHOST · MEJOR MARCA' : '';
         renderer?.update({ ghostVisible: Boolean(ghostSession), raceEnabled: visualSettings.rivals !== false });
         racePanel.setEnabled(visualSettings.rivals !== false);
         pauseButton.disabled = false;
@@ -933,14 +803,14 @@ export function ExpeditionView({
             },
             onTargetChange: (target, result) => {
                 currentTarget = target;
-                targetPower.textContent = target.power ? `Objetivo ${target.power} W` : 'Objetivo libre';
-                targetCadence.textContent = target.cadence ? `Obj. ${target.cadence}` : '';
+                focusPanel.update({ target: Number(target.power) || 0 });
                 modeLabel.textContent = isDemo ? 'MODO DEMO' : result.mode.toUpperCase();
                 if (result.error) showStagePrompt(result.error);
             },
             onPlanChange: ({ totalDuration: nextTotal, blocks }) => {
                 // Bloque saltado o alargado: nuevo total, y la barra del entrenamiento se redibuja con la duración real.
                 totalDuration = Math.max(1, nextTotal);
+                syncFocusBlock();
                 const nextStrip = createWorkoutStrip({ workout, ftp: state.settings.ftp, totalDuration, blocks });
                 nextStrip.element.append(coachRow);
                 workoutStrip.element.replaceWith(nextStrip.element);
@@ -954,7 +824,6 @@ export function ExpeditionView({
             onBlockChange: (block) => {
                 lastBlock = block;
                 controller?.debug?.log('view.block.change', { block });
-                blockLabel.textContent = String(block.name || 'TRAMO').toUpperCase();
                 showStagePrompt(block.instructions || getStagePrompt(block.type));
                 renderer?.update({ blockType: block.type });
                 if (routeSynced) {
@@ -964,7 +833,17 @@ export function ExpeditionView({
                     renderer?.syncWorkout?.({ blocks, elapsed: blockStart });
                 }
                 const finishedLap = lapTracker.start(block, block.index ?? 0);
-                if (finishedLap?.work) lapToast.show(finishedLap);
+                clearTimeout(seriesCardTimeout);
+                const wasSeries = planSeries().some((item) => item.blockIndex === finishedLap?.index);
+                if (wasSeries && finishedLap.duration >= 30) {
+                    seriesCard.show(blockTitle(finishedLap, finishedLap.index, planSeries()), finishedLap);
+                    // En el descanso se queda hasta la serie siguiente; si se enlaza con otro esfuerzo, solo un momento.
+                    if (block.type !== BLOCK_TYPES.REST) seriesCardTimeout = setTimeout(hideSeriesCard, 8000);
+                } else {
+                    seriesCard.hide();
+                }
+                applyResponsiveLayout();
+                syncFocusBlock();
                 workoutStrip.setBlock(block, block.index ?? 0);
                 lastCountdownSecond = null;
                 audio.cue('block');
@@ -980,17 +859,18 @@ export function ExpeditionView({
             onTick: (tick) => {
                 latestTick = tick;
                 workoutControls.setSpiral(Boolean(tick.spiral));
-                timer.textContent = formatTime(Math.max(0, totalDuration - tick.totalElapsedTime));
-                workoutStrip.setBlockRemaining(tick.blockRemainingTime);
+                focusPanel.update({
+                    remaining: tick.blockRemainingTime,
+                    elapsed: tick.blockElapsedTime,
+                    sessionRemaining: totalDuration - tick.totalElapsedTime,
+                });
                 const progress = Math.max(0, Math.min(1, tick.totalElapsedTime / totalDuration));
-                routeProgressFill.style.width = `${Math.round(progress * 100)}%`;
                 renderer?.update({ progress, elapsed: tick.totalElapsedTime });
                 workoutStrip.setProgress(tick.totalElapsedTime);
                 racePanel.update(renderer?.getRaceStatus?.());
                 const countdown = Math.ceil(tick.blockRemainingTime);
                 if (countdown >= 1 && countdown <= 3 && countdown !== lastCountdownSecond) {
                     lastCountdownSecond = countdown;
-                    showStagePrompt(String(countdown));
                     audio.cue('countdown');
                 }
                 for (const checkpoint of mission.checkpoints || []) {
@@ -1090,6 +970,42 @@ export function ExpeditionView({
         }
     }
 
+    /** Series del entrenamiento original: saltar o alargar un bloque no cambia su número. */
+    function planSeries() {
+        return workoutSeries(expandBlocks(workout?.blocks || []), state.settings.ftp);
+    }
+
+    function planBlocks() {
+        return controller?.getBlocks?.() || expandBlocks(workout?.blocks || []);
+    }
+
+    /** Lleva al panel principal el bloque en curso y el siguiente. */
+    function syncFocusBlock() {
+        if (!lastBlock) return;
+        const index = lastBlock.index ?? 0;
+        const blocks = planBlocks();
+        const series = planSeries();
+        const isSeries = (position) => series.some((item) => item.blockIndex === position);
+        const next = blocks[index + 1];
+        const intensity = (controller?.getAssistState?.().intensity || 100) / 100;
+        focusPanel.update({
+            block: { type: lastBlock.type, isSeries: isSeries(index) },
+            title: blockTitle(lastBlock, index, series),
+            next: next && {
+                type: next.type,
+                isSeries: isSeries(index + 1),
+                duration: next.duration,
+                title: blockTitle(next, index + 1, series),
+                watts: Math.round((targetWatts(next, state.settings.ftp) || 0) * intensity),
+            },
+        });
+    }
+
+    function hideSeriesCard() {
+        seriesCard.hide();
+        applyResponsiveLayout();
+    }
+
     function ingest(data) {
         const target = Math.max(0, Number(currentTarget?.power) || 0);
         const flow = controller?.ingestBikeData(data);
@@ -1099,39 +1015,25 @@ export function ExpeditionView({
         const cadence = Math.max(0, frame.display.cadence || 0);
         lastCadence = cadence;
         const hr = frame.display.heartRate;
-        actualPower.textContent = String(Math.round(power));
-        actualCadence.textContent = String(Math.round(cadence));
-        actualHeartRate.textContent = hr ? String(Math.round(hr)) : '--';
+        actualCadence.textContent = `${Math.round(cadence)} RPM`;
         const hrZone = getHeartRateZone(hr, state.settings.maxHR, state.settings.restingHR);
-        heartZone.textContent = hrZone ? `Z${hrZone.zone} · ${hrZone.name}` : (hrReconnecting || frame.quality.heartRate === 'stale' ? 'Reconectando…' : 'Sin pulso');
-        heartZone.style.color = hrZone?.color || 'rgba(255,255,255,.58)';
-        actualHeartRate.style.color = hrZone?.color || '#ff7893';
-        // El color de la potencia dice si estás en zona: verde ±5%, ámbar ±10%, rojo fuera.
-        const settled = (latestTick?.blockElapsedTime || 0) > 8;
-        const deviation = target > 0 && settled ? Math.abs(power - target) / target : null;
-        actualPower.style.color = deviation == null ? '#fff' : deviation <= 0.05 ? '#63e0b5' : deviation <= 0.1 ? '#ffd379' : '#ff8a6b';
-        // La zona de potencia tiñe el medidor, su etiqueta y el filo de la barra superior.
+        container.style.setProperty('--heart', hrZone?.color || '#ff7893');
+        // La zona de potencia tiñe el filo del panel principal.
         const zone = powerZone(power, state.settings.ftp);
         container.style.setProperty('--zone', zone.color);
-        zoneChip.textContent = zone.label;
-        targetPower.textContent = `${target > 0 ? `Objetivo ${target} W` : 'Objetivo libre'} · ${Math.round((power / Math.max(1, state.settings.ftp)) * 100)} % FTP`;
-        // El corazón late a tu pulso real.
-        heartIcon.style.animationDuration = hr ? `${(60 / Math.max(40, hr)).toFixed(2)}s` : '0s';
-        heartIcon.style.color = hrZone?.color || '#ff7893';
-        const gaugeMaximum = Math.max(400, state.settings.ftp * 1.5, target * 1.5, power * 1.12);
-        flowFill.style.width = `${Math.min(100, (power / gaugeMaximum) * 100)}%`;
-        targetMarker.style.display = target > 0 ? 'block' : 'none';
-        targetMarker.style.left = `${Math.min(100, (target / gaugeMaximum) * 100)}%`;
-        targetBand.style.display = target > 0 ? 'block' : 'none';
-        targetBand.style.left = `${Math.min(100, (target * 0.95 / gaugeMaximum) * 100)}%`;
-        targetBand.style.width = `${(target * 0.1 / gaugeMaximum) * 100}%`;
-        flowBar.setAttribute('aria-label', `Potencia ${Math.round(power)} vatios; objetivo ${target || 'libre'}; escala ${Math.round(gaugeMaximum)}`);
+        focusPanel.update({
+            power,
+            zone: zone.label,
+            heartRate: hr || null,
+            heartNote: hrReconnecting || frame.quality.heartRate === 'stale' ? 'Reconectando…' : 'Sin pulso',
+        });
         if (flow.sampled !== false) {
             // Las vueltas y el Flow cuentan una muestra por segundo; el resto de paquetes solo refresca los números.
             lapTracker.sample(power, target, latestTick?.blockElapsedTime || 0);
             lastFlow = lastFlow * 0.66 + flow.flow * 0.34;
         }
-        workoutStrip.setAverage(lapTracker.average());
+        const average = lapTracker.average();
+        lapAverage.textContent = average ? `MEDIA ${Math.round(average.power)} W` : '';
         combo.textContent = `FLOW ${Math.round(lastFlow * 100)}%`;
         const coaching = getCoachingState({
             power: frame.control.power,
@@ -1282,16 +1184,6 @@ export function ExpeditionView({
         );
         hudButton.textContent = `HUD · ${hudLabel(visualSettings.hud)}`;
         hudSelect.select.value = visualSettings.hud;
-        applyHudMode(visualSettings.hud, {
-            top,
-            stagePrompt,
-            routeProgress,
-            flowBar,
-            metrics,
-            actualCadence,
-            combo,
-            contextValues,
-        });
         applyHudExtras();
         saveVisualSettings(visualSettings);
     });
@@ -1463,7 +1355,7 @@ export function ExpeditionView({
         if (decisionInterval) clearInterval(decisionInterval);
         if (unsubscribe) unsubscribe();
         deviceAlert.style.display = 'none';
-        lapToast.destroy();
+        clearTimeout(seriesCardTimeout);
         demoInterval = null;
         promptTimeout = null;
         finishConfirmTimeout = null;
@@ -1592,19 +1484,6 @@ function configSelect(label, options, selectedValue) {
     };
 }
 
-function applyHudMode(mode, elements) {
-    const hidden = mode === 'hidden';
-    const full = mode === 'full';
-    elements.top.style.opacity = hidden ? '0' : '1';
-    if (hidden) elements.stagePrompt.style.opacity = '0';
-    elements.routeProgress.style.opacity = hidden ? '0' : '1';
-    elements.flowBar.style.display = hidden ? 'none' : 'block';
-    elements.metrics.style.opacity = hidden ? '0' : '1';
-    elements.metrics.style.pointerEvents = 'none';
-    elements.contextValues.style.display = full && !hidden ? 'flex' : 'none';
-    elements.combo.style.display = full && !hidden ? 'inline' : 'none';
-}
-
 function getStagePrompt(blockType) {
     const prompts = {
         warmup: 'Alcanza al guía y entra en ritmo',
@@ -1638,12 +1517,12 @@ function hudSizeLabel(size) {
 }
 
 // Factor de zoom del HUD: crece con la ventana (sin bajar nunca de 1, así móvil y portátil quedan igual) y cada
-// tamaño fija el ancho de referencia y el tope. A 1920×1080: Normal ×1.3, Grande ×1.8, Lejos ×2.3.
+// tamaño fija el ancho de referencia y el tope. A 1920×1080: Normal ×1.3, Grande ×1.5, Lejos ×1.75.
 function hudScale(size) {
     const { reference, max } = {
         normal: { reference: 1450, max: 1.3 },
-        large: { reference: 1060, max: 1.8 },
-        far: { reference: 830, max: 2.3 },
+        large: { reference: 1280, max: 1.5 },
+        far: { reference: 1097, max: 1.75 },
     }[size] || { reference: 1450, max: 1.3 };
     const fit = Math.min(window.innerWidth / reference, window.innerHeight / (reference * 0.5625));
     return Math.round(Math.min(max, Math.max(1, fit)) * 100) / 100;

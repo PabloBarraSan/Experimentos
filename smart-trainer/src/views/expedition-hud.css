@@ -104,7 +104,6 @@
     transition: color 0.3s ease;
 }
 
-.exp-hud .hud-num--xl { font-size: clamp(38px, 4.6vw, 54px); }
 .exp-hud .hud-num--lg { font-size: clamp(28px, 3.2vw, 38px); }
 .exp-hud .hud-num--md { font-size: 24px; }
 
@@ -127,117 +126,126 @@
     text-overflow: ellipsis;
 }
 
-.exp-hud .hud-title {
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
+/* ---------- Panel principal ---------- */
 
-/* ---------- Barra superior de cifras ---------- */
-
-.exp-hud .hud-topbar {
+/* Las medidas van en cqw (ancho del panel): el mismo diseño sirve en el monitor y en el móvil. */
+.exp-hud .hud-focus {
     --hud-accent: var(--zone, var(--hud-you));
-    display: flex;
-    align-items: stretch;
-    padding: 10px 6px 11px;
+    container-type: inline-size;
+    display: grid;
+    grid-template-columns: 38fr 35fr 27fr;
+    align-self: center;
+    width: min(892px, 100%);
+    background: linear-gradient(112deg, rgba(12, 26, 36, 0.93), rgba(25, 43, 56, 0.9));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
 
-.exp-hud .hud-stat {
+.exp-hud .hud-focus__cell {
     display: flex;
     flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.3cqw;
+    min-width: 0;
+    margin: 2.2cqw 0 2.8cqw;
+}
+
+.exp-hud .hud-focus__cell + .hud-focus__cell {
+    border-left: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.exp-hud .hud-focus__head {
+    display: flex;
+    align-items: center;
     justify-content: center;
-    gap: 5px;
-    min-width: 84px;
-    padding: 0 16px;
+    max-width: 100%;
+    padding: 0 6px;
+    text-align: center;
 }
 
-.exp-hud .hud-stat + .hud-stat {
-    border-left: 1px solid var(--hud-line);
+.exp-hud .hud-focus__label,
+.exp-hud .hud-focus__foot {
+    font-size: clamp(11px, 2.3cqw, 20px);
+    font-weight: 600;
+    line-height: 1.15;
+    color: rgba(236, 244, 240, 0.92);
 }
 
-.exp-hud .hud-stat__value {
+.exp-hud .hud-focus__row {
     display: flex;
     align-items: baseline;
+    white-space: nowrap;
 }
 
-.exp-hud .hud-stat--power {
-    min-width: 128px;
-}
-
-/* El reloj, en el centro, sin caja propia: la barra entera es el marcador. */
-.exp-hud .hud-clock {
+.exp-hud .hud-focus__value,
+.exp-hud .hud-series__value {
     font-family: var(--hud-num);
-    font-size: clamp(30px, 3.4vw, 40px);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    line-height: 0.9;
-    letter-spacing: 0.02em;
-    color: var(--hud-text);
-}
-
-/* Medidor de potencia: relleno del color de la zona, banda ±5 % y marca del objetivo. */
-.exp-hud .hud-gauge {
-    position: relative;
-    height: 4px;
-    margin-top: 2px;
-    border-radius: 2px;
-    background: rgba(255, 255, 255, 0.1);
-    overflow: visible;
-}
-
-.exp-hud .hud-gauge__fill {
-    height: 100%;
-    width: 0%;
-    border-radius: 2px;
-    background: var(--zone, var(--hud-you));
-    box-shadow: 0 0 12px var(--zone, var(--hud-you));
-    transition: width 0.35s ease, background 0.4s ease;
-}
-
-.exp-hud .hud-gauge__band {
-    position: absolute;
-    top: -2px;
-    bottom: -2px;
-    border-radius: 2px;
-    background: rgba(255, 255, 255, 0.16);
-}
-
-.exp-hud .hud-gauge__target {
-    position: absolute;
-    top: -4px;
-    width: 2px;
-    height: 12px;
-    margin-left: -1px;
-    border-radius: 1px;
-    background: #fff;
-    box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
-}
-
-.exp-hud .hud-zone {
-    display: inline-block;
-    margin-left: 8px;
-    padding: 1px 5px;
-    border-radius: 2px;
-    font-family: var(--hud-num);
-    font-size: 13px;
     font-weight: 700;
-    line-height: 1.2;
-    color: #071012;
-    background: var(--zone, var(--hud-you));
-    transform: translateY(-3px);
+    font-variant-numeric: tabular-nums;
+    line-height: 0.82;
+    letter-spacing: -0.01em;
 }
+
+.exp-hud .hud-focus__value { font-size: 13.4cqw; }
+.exp-hud .hud-focus__cell--pulse .hud-focus__value,
+.exp-hud .hud-focus[data-focus='next'] .hud-focus__cell--main .hud-focus__value { font-size: 9.6cqw; }
+
+.exp-hud .hud-focus__unit {
+    margin-left: 1cqw;
+    font-family: var(--hud-num);
+    font-size: max(12px, 3.6cqw);
+    font-weight: 700;
+}
+
+.exp-hud .hud-focus__cell--pulse .hud-focus__unit { font-size: max(11px, 2.8cqw); }
+
+.exp-hud .hud-focus__cell[data-tone='ok'] :is(.hud-focus__value, .hud-focus__unit, .hud-focus__foot) { color: var(--hud-you); }
+.exp-hud .hud-focus__cell[data-tone='warn'] :is(.hud-focus__value, .hud-focus__unit, .hud-focus__foot, .hud-focus__label) { color: var(--hud-warm); }
+
+/* Avance del bloque en curso. */
+.exp-hud .hud-focus__track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 6px;
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.exp-hud .hud-focus__progress {
+    height: 100%;
+    background: var(--hud-you);
+    transform-origin: left;
+}
+
+/* Resultado de la última serie. */
+.exp-hud .hud-series {
+    position: absolute;
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    width: 208px;
+    padding: 18px 8px 16px;
+    text-align: center;
+    background: rgba(12, 26, 36, 0.88);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.exp-hud .hud-series[hidden] { display: none; }
+.exp-hud .hud-series__value { font-size: 64px; }
+.exp-hud .hud-series :is(.hud-focus__label, .hud-focus__foot) { font-size: 20px; }
 
 /* Corazón que late al ritmo real del pulso (la duración la pone el código). */
 .exp-hud .hud-heart {
     display: inline-block;
     width: 9px;
     height: 9px;
-    margin-right: 7px;
+    margin-right: 10px;
+    color: var(--heart, #ff7893);
     background: currentColor;
+    zoom: 1.7;
     clip-path: path('M4.5 8.6 0.8 4.9A2.3 2.3 0 0 1 4.5 2a2.3 2.3 0 0 1 3.7 2.9Z');
     animation: hud-beat 1s ease-in-out infinite;
     transform-origin: center;
@@ -253,6 +261,7 @@
 /* ---------- Panel del entrenamiento ---------- */
 
 .exp-hud .hud-workout {
+    width: min(892px, 100%);
     display: grid;
     gap: 8px;
     padding: 11px 14px 10px;
@@ -263,7 +272,7 @@
     display: flex;
     align-items: flex-end;
     gap: 1px;
-    height: 40px;
+    height: 60px;
     width: 100%;
     padding-bottom: 1px;
     border-bottom: 1px solid var(--hud-line);
@@ -271,19 +280,16 @@
 
 .exp-hud .hud-seg {
     border-radius: 2px 2px 0 0;
-    opacity: 0.5;
-    filter: saturate(0.75);
-    transition: opacity 0.4s ease, filter 0.4s ease;
+    background: rgba(236, 243, 239, 0.42);
+    transition: background 0.4s ease;
 }
 
 .exp-hud .hud-seg.is-done {
-    opacity: 0.22;
-    filter: saturate(0.3);
+    background: rgba(236, 243, 239, 0.18);
 }
 
 .exp-hud .hud-seg.is-active {
-    opacity: 1;
-    filter: saturate(1.15) brightness(1.12) drop-shadow(0 0 6px currentColor);
+    background: var(--hud-you);
 }
 
 .exp-hud .hud-cursor {
@@ -307,20 +313,23 @@
 }
 
 .exp-hud .hud-coach {
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 700;
     letter-spacing: 0.02em;
     text-align: center;
     color: #8ed9ff;
 }
 
-/* Barra de potencia bajo el consejo: fina y del color de la zona. */
-.exp-hud .hud-flow {
-    position: relative;
-    height: 5px;
-    border-radius: 3px;
-    background: rgba(255, 255, 255, 0.09);
-    overflow: hidden;
+.exp-hud .hud-detail { display: grid; gap: 5px; }
+
+.exp-hud .hud-detail__row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 14px;
+    font-size: 14px;
+    font-weight: 700;
+    color: rgba(236, 244, 240, 0.8);
 }
 
 /* ---------- Esquinas: carrera, minimapa y perfil ---------- */
@@ -362,10 +371,6 @@
     padding: 10px 12px 10px;
 }
 
-.exp-hud .hud-toast {
-    --hud-accent: var(--hud-warm);
-}
-
 /* ---------- Controles (aparecen al mover el ratón) ---------- */
 
 .exp-hud .hud-toolbar {
@@ -397,9 +402,10 @@
 }
 
 @media (max-width: 600px) {
-    .exp-hud .hud-stat { min-width: 64px; padding: 0 9px; }
-    .exp-hud .hud-stat--power { min-width: 96px; }
-    .exp-hud .hud-topbar { padding: 8px 2px 9px; }
+    .exp-hud .hud-series { width: 170px; padding: 10px; gap: 6px; }
+    .exp-hud .hud-series__value { font-size: 40px; }
+    .exp-hud .hud-series :is(.hud-focus__label, .hud-focus__foot) { font-size: 13px; }
+    .exp-hud .hud-strip { height: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
