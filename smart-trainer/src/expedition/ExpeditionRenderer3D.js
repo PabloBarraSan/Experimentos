@@ -78,6 +78,10 @@ const RIDER_SCALE = 1.4;
 const MOTE_OPACITY = 0.3;
 // Rivales: a partir de estos metros de cámara se ocultan las piezas pequeñas (radios, cambio, gafas).
 const RIVAL_DETAIL_DISTANCE = 15;
+// Los que pasan pegados a la cámara se abren hasta el borde del asfalto: por dentro taparían media pantalla.
+const RIVAL_WIDE_LANE = 2.65;
+// Con el pórtico así de cerca (m) los carteles se esconden: se cruzarían con su pancarta.
+const LABEL_GATE_DISTANCE = 60;
 const SMALL_PART_RADIUS = 0.13; // m, sin la escala del ciclista
 const ROAD_SURFACE_Y = ROAD_LIFT + ROAD_CROWN;
 const _placement = createPlacement();
@@ -791,7 +795,11 @@ class ExpeditionRenderer3D {
             const labelWidth = THREE.MathUtils.clamp(this.camera.position.distanceTo(cyclist.group.position) * 0.06, 1.2, 2.6);
             label.sprite.scale.set(labelWidth, labelWidth * (80 / 384) * 1.15, 1);
 
-            this.placeCyclist(cyclist, rival.distance, config.lane, speed, delta);
+            // Metros que el rival lleva por delante de la cámara: a menos de 5 va abierto del todo.
+            const ahead = rival.gap + CAMERA_PRESETS[this.cameraMode].distance;
+            const wide = ahead < 0 ? 1 : 1 - THREE.MathUtils.smoothstep(ahead, 5, 11);
+            const lane = THREE.MathUtils.lerp(config.lane, Math.sign(config.lane) * RIVAL_WIDE_LANE, wide);
+            this.placeCyclist(cyclist, rival.distance, lane, speed, delta);
             const cameraDistance = this.camera.position.distanceTo(cyclist.group.position);
             const detailed = cameraDistance < RIVAL_DETAIL_DISTANCE + (rival.detailed ? 2 : 0);
             if (detailed !== rival.detailed) {
@@ -821,9 +829,11 @@ class ExpeditionRenderer3D {
             .sort((a, b) => Math.abs(a.gap) - Math.abs(b.gap))
             .slice(0, 2));
         // Un rival pegado a la cámara taparía media pantalla con su cartel.
+        const gateAhead = this.seriesGate ? this.seriesGate.distance - this.visualDistance : Infinity;
+        const gateClear = gateAhead < -5 || gateAhead > LABEL_GATE_DISTANCE;
         for (const rival of this.rivals) {
             const farEnough = this.camera.position.distanceTo(rival.cyclist.group.position) > 9;
-            rival.label.sprite.visible = enabled && labelled.has(rival) && farEnough;
+            rival.label.sprite.visible = enabled && labelled.has(rival) && farEnough && gateClear;
         }
 
         entries.sort((a, b) => b.gap - a.gap);
