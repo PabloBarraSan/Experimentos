@@ -35,7 +35,7 @@
   - Función `parseFitnessMachineStatus(dataView)` - estado
 - [x] **T1.3.2** Manejar todos los campos opcionales según flags
 - [x] **T1.3.3** Normalizar unidades (km/h, rpm, watts, etc.)
-- [ ] **T1.3.4** Tests unitarios del parser (datos simulados)
+- [x] **T1.3.4** Tests unitarios del parser (datos simulados) → `tests/ftms.test.js`
 
 ### 1.4 Módulo Bluetooth - Comandos
 - [x] **T1.4.1** Crear `src/bluetooth/commands.js`
@@ -49,11 +49,11 @@
 - [x] **T1.4.4** Timeout y reintentos en comandos fallidos
 
 ### 1.5 Componentes UI - Dashboard
-- [x] **T1.5.1** Crear `src/components/MetricCard.js`
+- [x] **T1.5.1** Crear `src/components/MetricCard.js` (retirado el 30-dic-2026: sin uso)
   - Props: label, value, unit, icon, color
   - Animación suave de cambio de valor
   - Tamaño responsivo
-- [x] **T1.5.2** Crear `src/components/PowerGauge.js`
+- [x] **T1.5.2** Crear `src/components/PowerGauge.js` (retirado el 30-dic-2026: sin uso)
   - Indicador circular o barra de potencia
   - Colores por zona (configurable)
   - Valor numérico central
@@ -220,7 +220,7 @@
 ## 🚀 FASE 4: Características Avanzadas
 
 ### 4.1 Sensores Adicionales
-- [ ] **T4.1.1** Soporte para sensor HR (Heart Rate)
+- [x] **T4.1.1** Soporte para sensor HR (Heart Rate) → `src/bluetooth/heartRate.js`
   - Escanear servicios `0x180D`
   - Parsear Heart Rate Measurement `0x2A37`
   - Mostrar BPM en dashboard
@@ -245,7 +245,7 @@
 - [ ] **T4.2.5** Splash screen
 
 ### 4.3 Simulación de Rutas GPX
-- [ ] **T4.3.1** Crear `src/workouts/gpxParser.js`
+- [x] **T4.3.1** Crear `src/workouts/gpxParser.js` → hecho en `src/ride/gpx.js`
   - Parsear archivos GPX
   - Extraer puntos con elevación
   - Calcular pendientes por segmento
@@ -263,9 +263,9 @@
   - Espacio: pausar/reanudar
   - +/-: ajustar resistencia
   - R: reset
-- [ ] **T4.4.3** Vibración en alertas (móvil)
-- [ ] **T4.4.4** Sonidos opcionales
-- [ ] **T4.4.5** "Keep screen awake" (Wake Lock API)
+- [x] **T4.4.3** Vibración en alertas (móvil) → `src/game/AudioCueService.js`
+- [x] **T4.4.4** Sonidos opcionales → `src/game/AudioCueService.js`
+- [x] **T4.4.5** "Keep screen awake" (Wake Lock API) → `src/session/WakeLockManager.js`
 
 ---
 
@@ -288,32 +288,32 @@
   - Menú, pausa, game over screens
 
 ### 5.2 Entidades del Juego
-- [x] **T5.2.1** Crear `src/game/entities/Cyclist.js`
+- [x] **T5.2.1** Crear `src/game/entities/Cyclist.js` (retirado el 30-dic-2026: sin uso)
   - Avatar del jugador (gráfico vectorial)
   - Animación de pedaleo sincronizada con cadencia
   - Estados: normal, saltando, agachado, turbo
   - Efecto de inclinación según potencia
-- [x] **T5.2.2** Crear `src/game/entities/Obstacle.js`
+- [x] **T5.2.2** Crear `src/game/entities/Obstacle.js` (retirado el 30-dic-2026: sin uso)
   - Tipos: rampa, túnel, zona de potencia, viento
   - Hitbox para colisiones
   - Renderizado personalizado por tipo
-- [x] **T5.2.3** Crear `src/game/entities/Collectible.js`
+- [x] **T5.2.3** Crear `src/game/entities/Collectible.js` (retirado el 30-dic-2026: sin uso)
   - Tipos: estrella, diamante, corazón, rayo
   - Efecto de rotación/brillo
   - Sistema de partículas al recoger
 
 ### 5.3 Sistemas del Juego
-- [x] **T5.3.1** Crear `src/game/systems/PhysicsSystem.js`
+- [x] **T5.3.1** Crear `src/game/systems/PhysicsSystem.js` (retirado el 30-dic-2026: sin uso)
   - Velocidad basada en potencia real
   - Detección de colisiones AABB
   - Salto: detectar sprint > 120% FTP por 2s
   - Agacharse: detectar cadencia < 60 rpm
-- [x] **T5.3.2** Crear `src/game/systems/SpawnSystem.js`
+- [x] **T5.3.2** Crear `src/game/systems/SpawnSystem.js` (retirado el 30-dic-2026: sin uso)
   - Generación procedural de obstáculos
   - Dificultad progresiva (más frecuente con el tiempo)
   - Patrones de obstáculos evitables
   - Balance de coleccionables
-- [x] **T5.3.3** Crear `src/game/systems/ScoreSystem.js`
+- [x] **T5.3.3** Crear `src/game/systems/ScoreSystem.js` (retirado el 30-dic-2026: sin uso)
   - Puntos por distancia, obstáculos, items
   - Sistema de combos
   - Multiplicadores por potencia alta
@@ -380,13 +380,13 @@
 ## 🧪 Testing y QA
 
 ### Tests Unitarios
-- [ ] **TQ.1** Tests del parser FTMS
+- [x] **TQ.1** Tests del parser FTMS → `tests/ftms.test.js`
 - [ ] **TQ.2** Tests de cálculos (NP, TSS, etc.)
 - [ ] **TQ.3** Tests de parsers de workout (.zwo, .erg)
 
 ### Tests de Integración
 - [ ] **TQ.4** Simular dispositivo BLE con nRF Connect
-- [ ] **TQ.5** Test de conexión/reconexión
+- [x] **TQ.5** Test de conexión/reconexión → `tests/ble-reconnect.test.js`
 - [ ] **TQ.6** Test de grabación de sesión completa
 
 ### Tests en Dispositivo Real

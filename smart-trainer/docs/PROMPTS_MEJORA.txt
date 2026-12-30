@@ -1,0 +1,39 @@
+PROMPTS PARA MEJORAR LA APP DE RODILLO CON AGENTES
+Origen: hilo de Theo (t3.gg) del 24-dic-2026, https://x.com/theo/status/2136193752117252340
+Los originales en inglés están en training-app/docs/PROMPTS_MEJORA.txt. Aquí, qué ha dado cada uno en este proyecto
+(30-dic-2026) y cómo repetirlo.
+
+LO QUE CAMBIA EN ESTE PROYECTO
+- Un push a main que toque smart-trainer/ publica en rodillo.kitraining.app: espera al sí del usuario.
+- Sin número medido no hay propuesta. Lo que toca Bluetooth no se da por bueno sin el rodillo delante.
+
+LOS DIEZ
+ 1. Guardar el historial 6 meses   Ya estaba: Claude Code, 365 días en este PC. Codex no borra.
+ 2. Dónde falta CPU o memoria      Medido el 29-dic en este mismo PC: falta memoria, no CPU (3–4 agentes a la vez como mucho).
+ 3. Dónde esperan los agentes      Oct–dic: 11 sesiones, 2.161 llamadas. Lo que más pesa con nombre es manejar el navegador (0,8 h, 439 llamadas).
+                                   Arreglo: npm run flujo. Además npm test pasaba 143 ficheros en vez de 29, porque entraban
+                                   los de las copias de .claude/worktrees: de 13 a 6 s.
+ 4. «Mejora de 10x escondida»      Sí la había: los cuatro modelos del juego clásico, de 69,1 a 1,07 MB y de 2,86 millones de triángulos a
+                                   44.000, sin diferencia a la vista. Arranque: three.js ya no bloquea la primera pantalla; de 286 a 105 KB de JS
+                                   y de 3,2 a 2,4 s (móvil lento simulado, mediana de 3).
+ 5. Convertir fallos en evals      No hecho: los fallos repetidos son pocos y sueltos (9 el que más); no hay de qué sacar casos.
+ 6. Quitar código de relleno       13 módulos que nadie importaba, 3.216 líneas. Quedan unas 88 exportaciones que solo se usan dentro de su fichero
+                                   o en ningún sitio: poco peso (Vite ya no las publica).
+ 7. Dinero y esperas               Sitio estático sin base de datos ni servicios de pago. Lo único caro era el punto 4.
+ 8. Cerrar PRs e issues            Pendiente del sí del usuario: un PR en borrador de enero, copias de trabajo y ramas viejas.
+ 9. Quitar tests inútiles          29 ficheros, 167 tests, 6 s: no hace falta purga.
+10. CI más rápido                  Ya tarda 20–42 s con publicación incluida. No compensa tocarla.
+
+DEL VÍDEO Y LAS RESPUESTAS
+- Bucle de caos: npm run flujo. Doce pantallas con red normal y sin red, y cuatro con la primera descarga de cada modelo 3D cortada. El 30-dic
+  sacó un fallo antiguo: recargar en «preparar» o en la expedición dejaba la pantalla en blanco (arreglado). También hace la expedición en
+  demo, y la abandona a media carga: sin la guarda de ExpeditionView, la sesión arrancaba ya fuera de la pantalla.
+- Hermanos de un arreglo: del reintento sin rendirse del pulsómetro (e7ce596). El rodillo sí reintenta, pero se rinde a los ~2,5 min y no
+  detecta el corte que el navegador no avisa; los mandos Zwift Play no se reconectan solos. Sin tocar: hay que probarlo con los aparatos.
+
+PARA REPETIR
+[Relleno]  npx knip@5 --include files,exports,dependencies, con .claude/** ignorado. Falso positivo: src/pwa/sw-template.js (lo lee Vite).
+[10x]      Mirar primero lo que pesa en dist/ y lo que carga index-*.js. Pedirlo como «busca y mide antes; si no hay, dilo».
+[Modelos]  gltf-transform en una carpeta temporal: weld, simplify y texturas a 512–1024. Sin draco ni meshopt: el GLTFLoader no lleva
+           decodificador. Los originales pesados están en git, antes del 30-dic, en assets/models/.
+[Esperas]  training-app/scripts/esperas-agentes.mjs, cambiando el filtro de carpetas a «Experimentos».

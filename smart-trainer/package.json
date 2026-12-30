@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint src tests vite.config.js"
+    "lint": "eslint src tests vite.config.js",
+    "flujo": "vite build --logLevel error && node scripts/flujo.mjs"
   },
   "dependencies": {
     "three": "0.160.0"
@@ -17,6 +18,7 @@
   "devDependencies": {
     "eslint": "10.8.0",
     "fake-indexeddb": "6.2.5",
+    "playwright-core": "1.66.1",
     "vite": "7.3.6",
     "vitest": "4.1.10"
   }

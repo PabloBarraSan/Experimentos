@@ -34,10 +34,7 @@ const STATIC_ASSETS = [
     `${BASE_PATH}/src/bluetooth/commands.js`,
     `${BASE_PATH}/src/bluetooth/heartRate.js`,
     // Components
-    `${BASE_PATH}/src/components/MetricCard.js`,
-    `${BASE_PATH}/src/components/PowerGauge.js`,
     `${BASE_PATH}/src/components/ResistanceSlider.js`,
-    `${BASE_PATH}/src/components/PowerChart.js`,
     `${BASE_PATH}/src/components/WorkoutPlayer.js`,
     `${BASE_PATH}/src/components/SaveSessionDialog.js`,
     `${BASE_PATH}/src/components/SessionDetailBottomSheet.js`,
@@ -53,16 +50,8 @@ const STATIC_ASSETS = [
     `${BASE_PATH}/src/game/GameEngine.js`,
     `${BASE_PATH}/src/game/GameRenderer.js`,
     `${BASE_PATH}/src/game/GameState.js`,
-    `${BASE_PATH}/src/game/entities/Cyclist.js`,
-    `${BASE_PATH}/src/game/entities/Obstacle.js`,
-    `${BASE_PATH}/src/game/entities/Collectible.js`,
-    `${BASE_PATH}/src/game/systems/PhysicsSystem.js`,
-    `${BASE_PATH}/src/game/systems/ScoreSystem.js`,
-    `${BASE_PATH}/src/game/systems/SpawnSystem.js`,
     // Ride (ciclismo virtual)
-    `${BASE_PATH}/src/ride/index.js`,
     `${BASE_PATH}/src/ride/RideEngine.js`,
-    `${BASE_PATH}/src/ride/RideRenderer.js`,
     `${BASE_PATH}/src/ride/RideState.js`,
     `${BASE_PATH}/src/ride/RidePhysics.js`,
     `${BASE_PATH}/src/ride/RouteGenerator.js`,
@@ -74,7 +63,6 @@ const STATIC_ASSETS = [
     // Storage
     `${BASE_PATH}/src/storage/settings.js`,
     `${BASE_PATH}/src/storage/sessions.js`,
-    `${BASE_PATH}/src/storage/strava.js`,
 ];
 
 /**
