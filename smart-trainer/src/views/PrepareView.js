@@ -5,6 +5,7 @@
 
 import { colors } from '../utils/theme.js';
 import { createElement, div, button, icon, formatTime } from '../utils/dom.js';
+import { CadenceGearPicker } from '../components/CadenceGearPicker.js';
 import { checkBluetoothSupport, CONNECTION_STATE } from '../bluetooth/scanner.js';
 import { HR_CONNECTION_STATE } from '../bluetooth/heartRate.js';
 import { navigateTo, subscribe } from '../app.js';
@@ -235,6 +236,7 @@ export function PrepareView(state) {
                         : null),
             ] }),
             isConnected ? div({ attrs: { class: 'hp-live' }, children: [trainerPower.element, trainerCadence.element] }) : null,
+            isConnected ? CadenceGearPicker({ onCalibrate: () => navigateTo('cadence') }) : null,
             !isConnected && state.bluetoothManager?.cachedDevice && !trainerBusy ? button({
                 text: `Reconectar ${state.bluetoothManager.cachedDevice.name || 'último rodillo'}`,
                 attrs: { type: 'button', class: 'hp-link' },

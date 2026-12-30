@@ -23,6 +23,7 @@ const ROUTES = {
     '/expedition': 'expedition',
     '/diagnostics': 'diagnostics',
     '/probe': 'probe',
+    '/cadence': 'cadence',
     '/cyclist': 'cyclist',
 };
 
@@ -39,6 +40,7 @@ const VIEW_TO_ROUTE = {
     'expedition': '/expedition',
     'diagnostics': '/diagnostics',
     'probe': '/probe',
+    'cadence': '/cadence',
     'cyclist': '/cyclist',
 };
 

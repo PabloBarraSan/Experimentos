@@ -1,5 +1,20 @@
 # Diagnóstico de cadencia y potencia
 
+## Cadencia del D100: qué es y cómo se corrige
+
+El D100 no mide las bielas. En cinco sesiones reales (10 al 31 de octubre de 2026) la
+cadencia que manda es siempre 4,61 rpm por km/h, con correlación de 0,999 o más, con
+plato pequeño y con grande. Es la velocidad del volante multiplicada por un número fijo.
+Si esa velocidad es la de una rueda de 2,105 m, solo acierta con un desarrollo de 1,72
+(por ejemplo 24x14); con 38x11 marcaría justo el doble. Esto último es un cálculo, no una medida.
+
+Más → **Calibrar cadencia**: se elige plato y piñón y se pedalea al ritmo de un pitido
+(una vuelta completa por pitido). Se descartan 8 s, se miden 15 s y el factor es
+`rpm del pitido / mediana del rodillo`. Se guarda por marcha; las no medidas se calculan
+por los dientes desde la última calibrada (`src/utils/cadenceGears.js`). Al preparar
+una sesión se elige la marcha puesta. "Descargar datos" guarda las muestras en bruto.
+Las sesiones ya guardadas no se corrigen.
+
 Conecta el rodillo desde la app y abre Más → Prueba del rodillo. Pulsa **Empezar
 mini entreno** y sigue el metrónomo: una vuelta completa de la misma pierna por
 pulso. La pantalla te indica la cadencia y el tiempo restante en cada bloque.

@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
 const ONLY_RIDE = process.argv.includes('--expedicion');
-const VIEWS = ONLY_RIDE ? [''] : ['', 'workouts', 'prepare', 'expedition', 'training', 'history', 'settings', 'diagnostics', 'probe', 'cyclist', 'ride', 'game'];
+const VIEWS = ONLY_RIDE ? [''] : ['', 'workouts', 'prepare', 'expedition', 'training', 'history', 'settings', 'diagnostics', 'probe', 'cadence', 'cyclist', 'ride', 'game'];
 const WITH_CANVAS = new Set(['cyclist', 'ride', 'game']);
 const server = await preview({ preview: { port: 0 }, logLevel: 'error' });
 const url = server.resolvedUrls.local[0];
@@ -111,10 +111,11 @@ function installFakeTrainer() {
   };
   Object.assign(device, { id: 'fake', name: 'Rodillo simulado', gatt });
   // Velocidad 28 km/h, cadencia 85 rpm, potencia 180 W.
-  setInterval(() => { if (gatt.connected) chars.get(0x2AD2)?.notify([0x44, 0, 0xF0, 0x0A, 170, 0, 180, 0]); }, 250);
+  setInterval(() => { if (gatt.connected) chars.get(0x2AD2)?.notify(window.trainer.frame); }, 250);
   Object.defineProperty(navigator, 'bluetooth', { value: { getDevices: async () => [device] } });
   localStorage.setItem('bt_last_device', JSON.stringify({ id: 'fake', name: 'Rodillo simulado' }));
   window.trainer = {
+    frame: [0x44, 0, 0xF0, 0x0A, 170, 0, 180, 0],
     drop: () => { reachable = false; gatt.connected = false; device.dispatchEvent(new Event('gattserverdisconnected')); },
     back: () => { reachable = true; },
     connected: () => gatt.connected,
@@ -145,9 +146,40 @@ async function trainerCut(view, selector) {
   await context.close();
 }
 
+// Un D100 que manda 130 rpm mientras se pedalea a 65: hay que acabar viendo 65.
+async function calibrateCadence() {
+  const label = 'calibrar la cadencia de una marcha';
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await context.addInitScript(installFakeTrainer);
+  await context.addInitScript(() => { window.trainer.frame = [0x40, 0, 0x04, 0x0B, 100, 0, 0x20, 0x08, 0, 0, 0, 0, 0, 0, 0, 0]; });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(`${url}#/cadence`);
+    await page.waitForFunction(() => /El rodillo manda 130 rpm/.test(document.body.innerText), null, { timeout: 10000 });
+    await page.selectOption('select[aria-label=Plato]', '38');
+    await page.selectOption('select[aria-label=Piñón]', '12');
+    await page.click('[data-cadence-start]');
+    if (process.env.CAPTURA) await page.screenshot({ path: `${process.env.CAPTURA}/cadencia.png`, fullPage: true });
+    await page.waitForFunction(() => /Ya está corregido para la marcha 38x12/.test(document.querySelector('[data-cadence-status]').innerText), null, { timeout: 35000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('strong')].some((el) => el.innerText === '65 rpm'), null, { timeout: 4000 });
+    await page.goto(`${url}#/workouts`);
+    await page.waitForFunction(() => document.querySelector('#app')?.innerText.trim().length > 50);
+    await page.evaluate(() => [...document.querySelectorAll('[role=button],article,div')].find((el) => window.getComputedStyle(el).cursor === 'pointer').click());
+    await page.waitForFunction(() => /Marcha 38x12 calibrada/.test(document.querySelector('[data-cadence-gear-status]')?.innerText), null, { timeout: 8000 });
+    if (process.env.CAPTURA) await page.screenshot({ path: `${process.env.CAPTURA}/preparar.png`, fullPage: true });
+  } catch (error) { errors.push(error.message.split('\n')[0]); }
+  console.log(`${errors.length ? 'MAL ' : 'bien'} ${label}${errors.length ? ` · ${errors[0].slice(0, 200)}` : ''}`);
+  if (errors.length) failures.push(label);
+  await context.close();
+}
+
 const slow = await browser.newContext({ serviceWorkers: 'allow' });
 await slow.route(/\.glb/, (route) => new Promise((resolve) => setTimeout(resolve, 6000)).then(() => route.continue()).catch(() => {}));
+const calibration = ONLY_RIDE ? null : calibrateCadence();
 await Promise.all([trainerCut('ride', '[data-ride-view]'), trainerCut('game', '[data-game-view]')]);
+await calibration; // Antes de la expedición: con otra pantalla en marcha se pasa de los tiempos de espera.
 await Promise.all([rideDemo(normal, 'expedición en demo'), rideDemo(slow, 'salir de la expedición mientras carga', { leave: true })]);
 
 await normal.setOffline(true);

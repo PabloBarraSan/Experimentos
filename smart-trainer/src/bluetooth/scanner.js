@@ -704,7 +704,7 @@ export class BluetoothManager {
         const parsed = parseIndoorBikeData(dataView);
         const diagnosticData = { ...parsed, rawFtms: rawFrame };
         // El D100 no tiene sensor en la biela: su "cadencia" sale de la velocidad del volante y depende
-        // de la marcha. El factor del usuario (Ajustes / Prueba de resistencia) la lleva a la cadencia real.
+        // de la marcha. El factor de la marcha puesta (utils/cadenceGears.js) la lleva a la cadencia real.
         if (Number.isFinite(parsed.cadence)) {
             diagnosticData.cadenceRaw = parsed.cadence;
             diagnosticData.cadence = Math.round(parsed.cadence * this.getCadenceScale());

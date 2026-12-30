@@ -370,7 +370,7 @@ export function SettingsView({ state, onSave }) {
     });
     trainerFields.appendChild(wheelField);
 
-    // Factor de cadencia (se calibra en Más → Prueba de resistencia)
+    // Factor de cadencia (se calibra por marcha en Más → Calibrar cadencia)
     trainerFields.appendChild(createNumberField({
         id: 'cadenceScale',
         label: 'Factor de cadencia (1 = sin corregir)',
@@ -378,7 +378,7 @@ export function SettingsView({ state, onSave }) {
         unit: '×',
         min: 0.2,
         max: 3,
-        step: 0.01,
+        step: 0.001,
     }));
     
     // Última calibración

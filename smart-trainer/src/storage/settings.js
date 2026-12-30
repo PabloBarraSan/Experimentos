@@ -41,6 +41,8 @@ const DEFAULT_SETTINGS = {
         spindownValue: null,      // Valor de calibración
         lastCalibration: null,    // Fecha última calibración
         cadenceScale: 1,          // Factor de cadencia: el D100 la calcula desde el volante y cambia con la marcha
+        gear: null,               // Marcha puesta en el rodillo: { chainring, sprocket } en dientes
+        cadenceCalibrations: {},  // Por marcha ('38x11'): { scale, raw, rpm, samples, at }. Ver utils/cadenceGears.js
         ergMode: 'auto',          // 'auto' | 'native' | 'resistance': ERG del rodillo o control por resistencia en lazo cerrado
     },
     

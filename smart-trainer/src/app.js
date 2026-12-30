@@ -19,6 +19,7 @@ import { WorkoutsView } from './views/WorkoutsView.js';
 import { ExpeditionView } from './views/ExpeditionView.js';
 import { TrainerDiagnosticsView } from './views/TrainerDiagnosticsView.js';
 import { ResistanceProbeView } from './views/ResistanceProbeView.js';
+import { CadenceCalibrationView } from './views/CadenceCalibrationView.js';
 import { calculateKilojoules, calculateCalories } from './utils/calculations.js';
 import { initRouter, navigate, setRouteChangeHandler, getCurrentView } from './router.js';
 import { getActiveSession, getProgress, saveProgress } from './storage/sessions.js';
@@ -253,7 +254,7 @@ export function navigateToRide() {
  * Pantallas que siguen en marcha durante un corte de Bluetooth: volver a montarlas perdería la sesión,
  * la salida o la partida. Leen el estado por su cuenta.
  */
-const KEEP_MOUNTED_VIEWS = new Set(['expedition', 'diagnostics', 'probe', 'cyclist', 'ride', 'game']);
+const KEEP_MOUNTED_VIEWS = new Set(['expedition', 'diagnostics', 'probe', 'cadence', 'cyclist', 'ride', 'game']);
 
 function renderAfterConnectionChange() {
     syncReconnectNotice();
@@ -310,12 +311,11 @@ function renderCurrentView() {
             if (rideView.cleanup) rideView.cleanup();
             rideView.remove();
         }
-        // Una prueba de resistencia en curso debe soltar el rodillo al salir de su pantalla.
-        const probeView = document.querySelector('[data-view="resistance-probe"]');
-        if (probeView) {
-            probeView.cleanup?.();
-            probeView.remove();
-        }
+        // Una prueba de resistencia o una calibración en curso debe parar al salir de su pantalla.
+        document.querySelectorAll('[data-view="resistance-probe"], [data-view="cadence"]').forEach((view) => {
+            view.cleanup?.();
+            view.remove();
+        });
     };
     
     switch (AppState.currentView) {
@@ -468,6 +468,12 @@ function renderCurrentView() {
         case 'probe': {
             cleanupFullscreenViews();
             container.appendChild(ResistanceProbeView({ state: AppState, subscribeToState: subscribe, onBack: () => navigateTo('home') }));
+            break;
+        }
+
+        case 'cadence': {
+            cleanupFullscreenViews();
+            container.appendChild(CadenceCalibrationView({ state: AppState, subscribeToState: subscribe, onBack: () => navigateTo('home') }));
             break;
         }
 
