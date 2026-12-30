@@ -1,6 +1,6 @@
 # Avatar del ciclista
 
-La expedición usa un **avatar 3D con esqueleto** (`public/models/rider.glb`) sobre una bici procedural. El código
+La expedición usa un **avatar 3D con esqueleto** (`src/expedition/models/rider.glb`) sobre una bici procedural. El código
 mueve los huesos hacia los pedales, el manillar y la curva de la espalda (`src/expedition/AvatarRider.js`).
 Si el archivo no existe o no carga, la app usa el ciclista procedural (`src/expedition/Cyclist.js`).
 
@@ -10,8 +10,10 @@ El modelo sale de un script de Blender, sin pasos a mano:
 
 ```bash
 ~/.local/opt/blender-smart-trainer/blender-4.5.15-linux-x64/blender -b \
-  --python 3d/scripts/build_rider.py -- 3d/ciclista.blend public/models/rider.glb
+  --python 3d/scripts/build_rider.py -- 3d/ciclista.blend src/expedition/models/rider.glb
 ```
+
+En Windows vale el Blender 4.5 portátil (zip), con `BLENDER_USER_RESOURCES` apuntando a una carpeta propia.
 
 Requisitos: Blender 4.5 con la extensión **MPFB2** (extensions.blender.org) instalada.
 
@@ -21,10 +23,13 @@ El script (`3d/scripts/build_rider.py`):
 2. Corta la malla por los bordes de cada prenda (planos de `LIMB_CUTS` y `kit_planes`) y copia esas caras como
    maillot, culotte, calcetines, guantes y pelo corto, separadas unos milímetros de la piel. Al compartir topología y
    pesos con el cuerpo, deforman igual que él. La piel tapada se borra.
-3. Las zapatillas se hacen aparte: envolvente lisa de cada pie, remallada, con suela plana y los pesos del pie.
-4. Casco de carretera (envolvente de la cabeza con cola, respiraderos pasantes y correas) y gafas envolventes, unidos
+3. Sienta el cuerpo (`apply_seat_rest_pose`): muslos flexionados 80°, como a media pedalada, conservando el volumen. Es
+   la postura de reposo del GLB. Si el modelo descansa de pie, la app dobla la cadera 100° y el glúteo se aplasta.
+   El culotte es una pieza que sube por debajo del maillot, con la lycra tensa por detrás (`tighten_seat`).
+4. Las zapatillas se hacen aparte: envolvente lisa de cada pie, remallada, con suela plana y los pesos del pie.
+5. Casco de carretera (envolvente de la cabeza con cola, respiraderos pasantes y correas) y gafas envolventes, unidos
    al hueso `Head`.
-5. Deja los dedos flexionados en reposo (agarre), añade `HeadTop_End` y exporta el GLB (~1,2 MB, ~32k triángulos).
+6. Deja los dedos flexionados en reposo (agarre), añade `HeadTop_End` y exporta el GLB (~1,2 MB, ~32k triángulos).
 
 `3d/ciclista.blend` es el resultado, para inspeccionarlo en Blender; la fuente es el script.
 
@@ -39,7 +44,7 @@ El script (`3d/scripts/build_rider.py`):
 - **Esqueleto de Mixamo**: `mixamorig:Hips`, `Spine`, `Spine1`, `Spine2`, `Neck`, `Head`, `HeadTop_End`,
   `LeftShoulder`, `LeftArm`, `LeftForeArm`, `LeftHand`, `LeftHand{Index,Middle,Ring,Pinky,Thumb}1-3`, `LeftUpLeg`,
   `LeftLeg`, `LeftFoot`, `LeftToeBase` y los equivalentes de la derecha. Sin animaciones: la postura la pone la app.
-- Mira hacia **+Z**, de pie, en pose A.
+- Mira hacia **+Z**, con el tronco recto, los brazos en pose A y las piernas sentadas (muslos a 80°).
 - **Un material por pieza.** La app solo recolorea `TopMain` (color del maillot) y `TopTrim` (cuello y puños, en el
   tono de contraste) y `HelmetShell` (casco, a juego con el maillot); el resto conserva el material del GLB. Si el GLB no
   trae casco, la app pone el procedural de `Cyclist.js`.
@@ -86,9 +91,6 @@ La bici también sale de un script (`3d/scripts/build_bike.py`, solo geometría 
 - **Diseño del maillot:** banda diagonal cortada en la malla (`SASH` en `build_rider.py`) con el tono de contraste.
 - **Transiciones:** al cambiar de posición, el avatar se acerca poco a poco a la nueva (`POSE_BLEND`).
 - **Rueda libre:** sin pedalear, las bielas se quedan niveladas (`animateCyclist`).
-- **Culotte y glúteos:** en el GLB el maillot llega hasta el sillín. `riderShape.js` lo retoca una vez al cargar: sube su
-  borde a la cintura, pasa lo de debajo al culotte, da volumen a los glúteos y reparte el movimiento cadera-muslo solo
-  por posición, para que las dos piezas no se separen al pedalear. Si se regenera `rider.glb`, revisar sus medidas.
 - **Pedaleo:** la pelvis bascula y gira, la espalda compensa y el tobillo se flexiona con cada pedalada (`PELVIS_MOTION`
   y `ANKLE` en `AvatarRider.js`); el movimiento crece con `cyclist.effort`. Por encima de 95 rpm las piernas se dibujan
   más despacio que el dato (`visualCadence`), porque algunos rodillos lo inflan.

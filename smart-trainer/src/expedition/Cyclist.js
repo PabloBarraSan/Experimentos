@@ -177,7 +177,7 @@ function getOutlineMaterial(thickness) {
 // Entorno de estudio (solo lo usan los materiales del ciclista): da reflejos suaves al barniz de la bici, el casco y
 // las gafas. Hay que prepararlo con un renderer antes de crear ciclistas.
 const STYLE_KEY = 'smartTrainer_cyclistStyle';
-// El avatar 3D (public/models/rider.glb) es la opción inicial; el ciclista procedural queda como respaldo y en el visor.
+// El avatar 3D (models/rider.glb) es la opción inicial; el ciclista procedural queda como respaldo y en el visor.
 const DEFAULT_STYLE = { outline: false, shading: 'soft', avatar: true };
 
 export function getCyclistStyle() {

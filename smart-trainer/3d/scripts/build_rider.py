@@ -19,7 +19,8 @@ from collections import Counter
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 from bl_ext.user_default.mpfb.services.humanservice import HumanService
 
@@ -147,8 +148,8 @@ def kit_planes(rig):
     neck = bones["Neck"].head_local
     ankle = bones["LeftFoot"].head_local
     return {
-        # Bajo del maillot a la altura de la cadera, más largo por detrás (eje +Y = espalda).
-        "hem": (Vector((0, hips.y, hips.z - 0.03)), Vector((0, 0.18, 1)).normalized()),
+        # Bajo del maillot en la cintura, por encima del glúteo, algo más alto por detrás (eje +Y = espalda).
+        "hem": (Vector((0, hips.y, hips.z + 0.035)), Vector((0, -0.2, 1)).normalized()),
         # Cuello redondo, más bajo por delante.
         "collar": (Vector((0, neck.y, neck.z + 0.005)), Vector((0, -0.7, 1)).normalized()),
         "collarband": (Vector((0, neck.y, neck.z - 0.018)), Vector((0, -0.7, 1)).normalized()),
@@ -366,10 +367,117 @@ def cut_sash(jersey, bones):
     return lambda face: (torso(face.calc_center_median()) and abs((face.calc_center_median() - origin).dot(normal)) < offset)
 
 
+# Postura de reposo: muslos flexionados como a media pedalada y espinillas verticales. Si el modelo descansa de pie, la app
+# tiene que doblar la cadera 100 grados y el glúteo se aplasta; partiendo de aquí solo se dobla unos 25 a cada lado.
+SEAT_FLEXION = math.radians(80)
+SEAT_RADIUS = 0.2  # m alrededor de la cadera en los que se reparte el movimiento entre pelvis y muslo
+
+
+def soften_hip_weights(body, rig, iterations=24):
+    """Reparte entre pelvis y muslo los pesos de toda la zona del glúteo, que en el modelo cambian de golpe."""
+    bones = bone_names(rig)
+    joints = [bones[side + "UpLeg"].head_local for side in ("Left", "Right")]
+    names = {g.index: g.name for g in body.vertex_groups if g.name.startswith("mixamorig")}
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    deform = bm.verts.layers.deform.active
+    mask = {}
+    for vertex in bm.verts:
+        distance = min((vertex.co - joint).length for joint in joints)
+        if distance < SEAT_RADIUS:
+            mask[vertex] = min(1.0, (SEAT_RADIUS - distance) / 0.08)
+    weights = {v: {i: w for i, w in v[deform].items() if i in names} for v in bm.verts}
+    for _ in range(iterations):
+        updated = {}
+        for vertex, amount in mask.items():
+            around = [e.other_vert(vertex) for e in vertex.link_edges]
+            keys = set(weights[vertex]).union(*(weights[o] for o in around))
+            updated[vertex] = {
+                k: weights[vertex].get(k, 0.0) * (1 - amount * 0.5)
+                + amount * 0.5 * sum(weights[o].get(k, 0.0) for o in around) / len(around) for k in keys
+            }
+        weights.update(updated)
+    for vertex in mask:
+        best = sorted(weights[vertex].items(), key=lambda item: -item[1])[:4]
+        total = sum(w for _, w in best)
+        for index in [i for i in vertex[deform].keys() if i in names]:
+            del vertex[deform][index]
+        for index, weight in best:
+            vertex[deform][index] = weight / total
+    bm.to_mesh(body.data)
+    bm.free()
+
+
+def apply_seat_rest_pose(body, rig):
+    """Sienta el cuerpo conservando el volumen (no con el doblado lineal de la app) y fija esa postura como reposo."""
+    soften_hip_weights(body, rig)
+    bones = bone_names(rig)
+    centers = [bones[side + part].head_local.copy() for side in ("Left", "Right") for part in ("UpLeg", "Leg")]
+    bend = body.vertex_groups.new(name="bend")
+    for vertex in body.data.vertices:
+        distance = min((vertex.co - c).length / (0.24 if i % 2 == 0 else 0.13) for i, c in enumerate(centers))
+        if distance < 1:
+            bend.add([vertex.index], min(1.0, (1 - distance) * 2.5), "REPLACE")
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="POSE")
+    pose = {bone.name.split(":")[-1]: bone for bone in rig.pose.bones}
+    for part, angle in (("UpLeg", -SEAT_FLEXION), ("Leg", SEAT_FLEXION)):
+        for side in ("Left", "Right"):
+            bone = pose[side + part]
+            pivot = Matrix.Translation(bone.head)
+            bone.matrix = pivot @ Matrix.Rotation(angle, 4, "X") @ pivot.inverted() @ bone.matrix
+            bpy.context.view_layer.update()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    armature = next(m for m in body.modifiers if m.type == "ARMATURE")
+    armature.use_deform_preserve_volume = True
+    smooth = body.modifiers.new("Bend", "CORRECTIVE_SMOOTH")
+    smooth.iterations, smooth.factor, smooth.vertex_group = 30, 0.5, "bend"
+    smooth.smooth_type = "LENGTH_WEIGHTED"
+    with bpy.context.temp_override(object=body, active_object=body):
+        for name in (armature.name, smooth.name):
+            bpy.ops.object.modifier_apply(modifier=name)
+    body.vertex_groups.remove(body.vertex_groups["bend"])
+    body.modifiers.new("Armature", "ARMATURE").object = rig
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+BIB_OVERLAP = 0.045  # m que el culotte sube por debajo del maillot
+
+
+def tighten_seat(bib, body, hem, iterations=90):
+    """Lycra tensa: por detrás la tela pasa recta de un glúteo al otro en vez de meterse entre ellos."""
+    skin = BVHTree.FromPolygons([v.co for v in body.data.vertices], [p.vertices for p in body.data.polygons])
+    bm = bmesh.new()
+    bm.from_mesh(bib.data)
+    # Bajo el maillot la tela sigue pegada a la espalda: si se tensara ahí, lo atravesaría.
+    below = lambda v: (hem[0] - v.co).dot(hem[1])
+    seat = {v: min(1.0, (0.085 - abs(v.co.x)) / 0.03, below(v) / 0.03)
+            for v in bm.verts if abs(v.co.x) < 0.085 and below(v) > 0 and not v.is_boundary}
+    for _ in range(iterations):
+        target = {}
+        for vertex, amount in seat.items():
+            around = [e.other_vert(vertex).co for e in vertex.link_edges]
+            target[vertex] = vertex.co.lerp(sum(around, Vector()) / len(around), 0.5 * amount)
+        for vertex, point in target.items():
+            near, normal, _, _ = skin.find_nearest(point)
+            depth = (point - near).dot(normal)
+            vertex.co = point + normal * (OFFSETS["bib"] - depth) if depth < OFFSETS["bib"] else point
+    bm.to_mesh(bib.data)
+    bm.free()
+
+
 def build_kit(body, rig):
     materials = {name: make_material(name) for name in COLORS}
     cut_body(body, rig)
     regions, trims = classify_faces(body, rig)
+    # El culotte sigue unos centímetros por debajo del maillot: al moverse no asoma nada entre los dos.
+    hem_point, hem_normal = kit_planes(rig)["hem"]
+    tucked = {f.index for f in body.data.polygons
+              if regions[f.index] == "jersey" and (f.center - hem_point).dot(hem_normal) < BIB_OVERLAP}
+    apply_seat_rest_pose(body, rig)
 
     # Índice original de cada vértice, normales de la piel (para separar las prendas) y caras de ribete.
     bm = bmesh.new()
@@ -386,7 +494,7 @@ def build_kit(body, rig):
 
     pieces = {}
     for region in ("jersey", "bib", "sock", "glove", "shoe", "hair"):
-        faces = {i for i, r in enumerate(regions) if r == region}
+        faces = {i for i, r in enumerate(regions) if r == region} | (tucked if region == "bib" else set())
         pieces[region] = extract_piece(body, faces, region, OFFSETS[region], normals)
 
     def by_trim(piece):
@@ -404,7 +512,11 @@ def build_kit(body, rig):
     # Culotte con banda elástica en la pernera.
     bib = pieces["bib"]
     bib.name = bib.data.name = "BibShorts"
-    assign_by(bib, [materials["Bib"], materials["BibBand"]], by_trim(bib))
+    band = by_trim(bib)
+    knee = bone_names(rig)["LeftLeg"].head_local.y
+    hip = bone_names(rig)["LeftUpLeg"].head_local.y
+    assign_by(bib, [materials["Bib"], materials["BibBand"]], lambda f: int(band(f) and f.calc_center_median().y < (hip + knee) / 2))
+    tighten_seat(bib, body, (hem_point, hem_normal))
     add_hem(bib, 0.004)
 
     socks = pieces["sock"]
@@ -480,24 +592,6 @@ def export(rig, path):
         export_skins=True, export_animations=False, export_morph=False, export_yup=True,
         export_extras=False, export_cameras=False, export_lights=False,
     )
-
-
-# Parte del peso de los muslos que conserva el maillot: con todo se estira al pedalear, sin nada hace vuelo sobre el culotte.
-JERSEY_THIGH_WEIGHT = 0.5
-
-
-def torso_only(piece):
-    """El maillot sigue sobre todo al tronco, para que el bajo no se estire con cada pedalada."""
-    groups = {g.index: g.name for g in piece.vertex_groups}
-    hips = piece.vertex_groups["mixamorig:Hips"]
-    for vertex in piece.data.vertices:
-        moved = 0.0
-        for element in vertex.groups:
-            if groups[element.group].endswith("UpLeg"):
-                moved += element.weight * (1 - JERSEY_THIGH_WEIGHT)
-                element.weight *= JERSEY_THIGH_WEIGHT
-        if moved:
-            hips.add([vertex.index], moved, "ADD")
 
 
 def add_head_top(rig):
@@ -713,7 +807,6 @@ def main():
             bpy.ops.object.shade_smooth()
             obj.select_set(False)
     add_eyes(rig, eye_centers, materials["Eye"])
-    torso_only(bpy.data.objects["Jersey"])
     apply_grip_rest_pose(rig, GRIP_AXIS)
     add_head_top(rig)
     build_helmet(bpy.data.objects["Body"], rig, eye_centers, materials)
@@ -734,4 +827,5 @@ def main():
         export(rig, GLB_OUT)
 
 
-main()
+if __name__ == "__main__":
+    main()

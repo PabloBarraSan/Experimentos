@@ -10,11 +10,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { shapeRider } from './riderShape.js';
+// Con ?url el nombre lleva hash: un modelo cambiado llega también a quien tiene el viejo en la caché.
+import MODEL_URL from './models/rider.glb?url';
 import { getCyclistEnvMap } from './environmentMap.js';
 
-const BASE = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL) || './';
-const MODEL_URL = `${BASE}models/rider.glb`;
 const GHOST_COLOR = 0x8ed9ff;
 
 // Alcance de la pierna de la bici (muslo + espinilla): el avatar se escala para igualarlo.
@@ -59,7 +58,7 @@ const FINISH = {
     Skin: { rough: 0.5, env: 0.2 },
     TopMain: { rough: 0.55, env: 0.35, fabric: true },
     TopTrim: { rough: 0.55, env: 0.35, fabric: true },
-    Bib: { rough: 0.52, env: 0.45, fabric: true },
+    Bib: { rough: 0.78, env: 0.2, fabric: true },
     BibBand: { rough: 0.45, env: 0.4 },
     Sock: { rough: 0.8, env: 0.15, fabric: true },
     Glove: { rough: 0.5, env: 0.3 },
@@ -172,7 +171,6 @@ export function preloadRiderAvatar() {
                 return false;
             }
             gltf.scene.updateMatrixWorld(true);
-            shapeRider(gltf.scene);
             template = gltf.scene;
             return true;
         } catch {
