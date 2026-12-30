@@ -137,6 +137,7 @@ class ExpeditionRenderer3D {
             targetPower: 0,
             blockType: 'steady',
             duelPower: null, // vatios del rival (tú, otro día) mientras dura una serie; null = no hay duelo
+            duelSeries: null, // índice del bloque del duelo
             progress: 0,
             paused: true,
             raceEnabled: true,
@@ -760,7 +761,9 @@ class ExpeditionRenderer3D {
             this.duel = null;
             return;
         }
-        this.duel ||= { distance: this.visualDistance, speed: this.playerSpeed };
+        // Cada serie empieza igualada, también si se enlazan dos sin descanso.
+        if (this.duel?.series !== this.state.duelSeries) this.duel = null;
+        this.duel ||= { series: this.state.duelSeries, distance: this.visualDistance, speed: this.playerSpeed };
         const { duel } = this;
         if (active) {
             duel.speed = stepSpeed(duel.speed, {
@@ -782,7 +785,7 @@ class ExpeditionRenderer3D {
 
     /** Metros que le sacas al rival de la serie (negativo si va delante); null si no hay duelo. */
     getDuelGap() {
-        return this.duel ? this.visualDistance - this.duel.distance : null;
+        return this.duel && this.duel.series === this.state.duelSeries ? this.visualDistance - this.duel.distance : null;
     }
 
     updateRivals(delta, playerSpeed, active) {

@@ -1050,7 +1050,7 @@ export function ExpeditionView({
             return;
         }
         const point = traceAt(duel.past.trace, elapsed);
-        renderer?.update({ duelPower: rivalPower(point, lastHeartRate) });
+        renderer?.update({ duelPower: rivalPower(point, lastHeartRate), duelSeries: duel.index });
         const beats = lastHeartRate && point.heartRate ? Math.round(lastHeartRate - point.heartRate) : null;
         duel.gap = renderer.getDuelGap() ?? 0;
         duel.elapsed = elapsed;
