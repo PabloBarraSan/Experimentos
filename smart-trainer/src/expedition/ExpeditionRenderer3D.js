@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { seeded, smoothstep, valueNoise } from './scene/noise.js';
 import { createSky } from './scene/sky.js';
 import { createProfileRibbon, createAsphaltTextures, createGravelTexture, ASPHALT_WIDTH } from './scene/road.js';
-import { createStartGate, createSummitBeacon, createFence, createCabin, createRoadPosts } from './scene/props.js';
+import { createStartGate, placeOnRoute, createSummitBeacon, createFence, createCabin, createRoadPosts } from './scene/props.js';
 import { createPostProcessing } from './scene/post.js';
 import { createPrecipitation } from './scene/weather.js';
 import { createCyclist, animateCyclist, updateRiderStance, RIDER_POSITIONS, DEFAULT_RIDER_POSITION, BIKE } from './Cyclist.js';
@@ -14,6 +14,7 @@ import { RideTerrain } from '../ride/scenery/RideTerrain.js';
 import { RideDecor } from '../ride/scenery/RideDecor.js';
 import { expandBlocks, BLOCK_TYPES } from '../workouts/model.js';
 import { LANDSCAPES, hashString, workoutSeries } from './landscapes.js';
+import { gateDistance, nextGate } from './seriesGate.js';
 import { planWorkoutTerrain, extendPlan, elevationAt, gradeAt, distanceAtTime, headingAt } from './workoutTerrain.js';
 
 const BIKE_MASS = 8; // kg
@@ -76,7 +77,7 @@ const WEATHER = {
 const RIDER_SCALE = 1.4;
 const MOTE_OPACITY = 0.3;
 // Rivales: a partir de estos metros de cámara se ocultan las piezas pequeñas (radios, cambio, gafas).
-const RIVAL_DETAIL_DISTANCE = 22;
+const RIVAL_DETAIL_DISTANCE = 15;
 const SMALL_PART_RADIUS = 0.13; // m, sin la escala del ciclista
 const ROAD_SURFACE_Y = ROAD_LIFT + ROAD_CROWN;
 const _placement = createPlacement();
@@ -110,6 +111,8 @@ class ExpeditionRenderer3D {
         this.routeSeed = hashString(`${mission?.id || workout?.id || ''}|${mission?.world || 'aurora'}|${workout?.id || ''}`);
         this.plan = this.planRoute();
         this.playerSpeed = 0;
+        this.sessionElapsed = 0;
+        this.cruiseSpeed = 8;
         this.onQualityAdapt = onQualityAdapt;
         this.frameAverageMs = 16.7;
         this.perfElapsedMs = 0;
@@ -335,8 +338,7 @@ class ExpeditionRenderer3D {
         this.mapOutline = null;
         this.profileSamples = null;
         this.beaconTarget = undefined;
-        this.series = workoutSeries(plan.blocks, this.ftp);
-        this.disposeSeriesGate();
+        this.series = workoutSeries(plan.blocks, this.ftp, this.powerScale);
 
         const incremental = changedFrom !== null;
         this.terrain.setRoute(this.route.threePoints, { incremental });
@@ -502,28 +504,54 @@ class ExpeditionRenderer3D {
         this.terrain.update(position.x, position.z, TERRAIN_BUDGET_MS);
         this.decor.update(curveMeters);
         this.updateBeacon();
-        this.updateSeriesGate();
     }
 
-    /** Pórtico donde empieza la próxima serie («Serie 2 de 3 · 10 min · 180 W»): se ve llegar y se cruza al empezar. */
-    updateSeriesGate() {
-        const behind = this.visualDistance - 25;
-        const next = this.series.find((item) => distanceAtTime(this.plan, item.start) > behind) || null;
-        if ((this.seriesGate?.number ?? null) === (next?.number ?? null)) return;
-        this.disposeSeriesGate();
+    /** Pórtico de la próxima serie («Serie 2/3 · 180 W · 10 min») o de la meta: se cruza justo cuando empieza. */
+    updateSeriesGate(delta) {
+        const active = !this.state.paused;
+        if (active) {
+            this.sessionElapsed += delta; // entre avisos del reloj de la sesión (update({ elapsed }))
+            this.cruiseSpeed += (this.playerSpeed - this.cruiseSpeed) * (1 - Math.exp(-delta / 6));
+        }
+        let gate = this.seriesGate;
+        // Ya cruzado: se queda donde está hasta que sale de cámara.
+        if (gate && gate.start <= this.sessionElapsed) {
+            if (this.visualDistance < gate.distance + 25) return;
+            this.disposeSeriesGate();
+            gate = null;
+        }
+        const next = nextGate(this.series, this.plan.duration, this.sessionElapsed, Boolean(gate));
+        const key = next ? `${next.title}|${next.subtitle}` : null;
+        if ((gate?.key ?? null) !== key) {
+            this.disposeSeriesGate();
+            gate = null;
+            if (!next) return;
+        }
         if (!next) return;
-        const minutes = next.duration >= 60 ? `${Math.round(next.duration / 6) / 10} min`.replace('.', ',') : `${next.duration} s`;
-        const watts = Math.round(next.watts * this.powerScale);
-        const gate = createStartGate({
-            curve: this.routeCurve,
-            t: this.route.distanceToU(distanceAtTime(this.plan, next.start)),
-            title: next.total > 1 ? `Serie ${next.number} de ${next.total}` : 'Tu serie',
-            subtitle: watts > 0 ? `${minutes} · ${watts} W` : minutes,
-            accentHex: 0xff8a4c,
-            large: true,
+        const wanted = gateDistance({
+            distance: this.visualDistance,
+            speed: Math.max(3, this.cruiseSpeed),
+            remaining: next.start - this.sessionElapsed,
+            planned: Math.max(this.visualDistance + 60, distanceAtTime(this.plan, next.start)),
         });
-        this.world.add(gate.object);
-        this.seriesGate = { ...gate, number: next.number };
+        if (!gate) {
+            const built = createStartGate({
+                curve: this.routeCurve,
+                t: this.route.distanceToU(wanted),
+                title: next.title,
+                subtitle: next.subtitle,
+                accentHex: next.finish ? 0x63e0b5 : 0xff8a4c,
+                large: true,
+            });
+            this.world.add(built.object);
+            this.seriesGate = { ...built, key, distance: wanted };
+            gate = this.seriesGate;
+        } else if (active) {
+            gate.distance += (wanted - gate.distance) * (1 - Math.exp(-delta * 2.5));
+        }
+        gate.start = next.start;
+        gate.object.visible = gate.distance - this.visualDistance < 600;
+        if (gate.object.visible) placeOnRoute(gate.object, this.routeCurve, this.route.distanceToU(gate.distance));
     }
 
     disposeSeriesGate() {
@@ -567,6 +595,8 @@ class ExpeditionRenderer3D {
         this.plan = this.planRoute();
         const previous = this.visualDistance;
         this.visualDistance = distanceAtTime(this.plan, elapsed);
+        this.sessionElapsed = elapsed;
+        this.disposeSeriesGate();
         this.rivals?.forEach((rival) => { rival.distance += this.visualDistance - previous; });
         this.applyRoute();
     }
@@ -579,6 +609,7 @@ class ExpeditionRenderer3D {
      */
     syncWorkout({ blocks = this.workoutBlocks, powerScale = this.powerScale, elapsed = 0, force = false } = {}) {
         this.workoutBlocks = blocks?.length ? blocks : this.workoutBlocks;
+        this.sessionElapsed = elapsed;
         this.powerScale = powerScale;
         if (!force && Math.abs(distanceAtTime(this.plan, elapsed) - this.visualDistance) < DRIFT_TOLERANCE) return false;
         const speed = Math.max(1, this.playerSpeed || 0);
@@ -900,6 +931,7 @@ class ExpeditionRenderer3D {
     }
 
     update(next) {
+        if (Number.isFinite(next.elapsed)) this.sessionElapsed = next.elapsed;
         this.state = { ...this.state, ...next };
     }
 
@@ -965,8 +997,14 @@ class ExpeditionRenderer3D {
             this.post = null;
             this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
             this.resize();
-        } else if (step <= 1 && this.renderer.shadowMap.enabled) {
+        } else if (step <= 1 && this.pixelRatioScale === 1) {
+            // Primero un poco de resolución: a 1080p ahorra más que las sombras y se nota mucho menos.
             this.degradeStep = 2;
+            this.pixelRatioScale = 0.85;
+            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1) * this.pixelRatioScale);
+            this.resize();
+        } else if (step <= 2 && this.renderer.shadowMap.enabled) {
+            this.degradeStep = 3;
             this.sunLight.castShadow = false;
             this.renderer.shadowMap.enabled = false;
             this.scene.traverse((object) => {
@@ -974,8 +1012,8 @@ class ExpeditionRenderer3D {
                 materials.forEach((material) => { if (material) material.needsUpdate = true; });
             });
         } else if (this.pixelRatioScale > 0.7) {
-            this.degradeStep = 3;
-            this.pixelRatioScale = 0.75;
+            this.degradeStep = 4;
+            this.pixelRatioScale = 0.7;
             this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1) * this.pixelRatioScale);
             this.resize();
         } else {
@@ -1055,13 +1093,14 @@ class ExpeditionRenderer3D {
         this.particleMaterial.opacity = this.reducedMotion
             ? 0
             : Math.max(0, Math.min(0.3, (this.state.flow - 0.62) * 0.8));
-        this.particleMaterial.size = 0.1 + this.state.flow * 0.16;
+        this.particleMaterial.size = 0.05 + this.state.flow * 0.07;
 
         // El polvo deriva con el viento y se mantiene alrededor de la cámara.
         this.dustMotes.position.set(playerPosition.x, playerPosition.y, playerPosition.z);
         this.dustMotes.rotation.y = this.elapsed * 0.012;
 
         this.updateScenery(position);
+        this.updateSeriesGate(delta);
         this.beacon.update(this.elapsed, delta);
         this.skyDome.material.uniforms.time.value = this.elapsed;
         this.skyDome.position.copy(this.camera.position);

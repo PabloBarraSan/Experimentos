@@ -18,19 +18,19 @@ function bannerTexture(title, subtitle, accent, large = false) {
     context.fillStyle = '#f4efe0';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.font = '800 96px "Inter", "Helvetica Neue", Arial, sans-serif';
-    context.fillText(title.toUpperCase(), 512, large ? 84 : 108);
+    context.font = `800 ${large ? 112 : 96}px "Inter", "Helvetica Neue", Arial, sans-serif`;
+    context.fillText(title.toUpperCase(), 512, large ? 76 : 108);
     context.fillStyle = accent;
     // `large`: el subtítulo lleva datos (minutos y vatios) y se tiene que leer desde la bici.
-    context.font = `${large ? '800 76px' : '600 36px'} "Inter", Arial, sans-serif`;
-    context.fillText(large ? subtitle : subtitle.toUpperCase().split('').join(' '), 512, 194);
+    context.font = `${large ? '800 100px' : '600 36px'} "Inter", Arial, sans-serif`;
+    context.fillText(large ? subtitle : subtitle.toUpperCase().split('').join(' '), 512, large ? 186 : 194);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 8;
     return texture;
 }
 
-function placeOnRoute(object, curve, t, lateral = 0) {
+export function placeOnRoute(object, curve, t, lateral = 0) {
     const point = curve.getPointAt(t);
     const tangent = curve.getTangentAt(t);
     const yaw = Math.atan2(tangent.x, tangent.z);

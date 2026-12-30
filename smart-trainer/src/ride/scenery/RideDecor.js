@@ -28,8 +28,8 @@ const CAPACITY = { conifer: 420, round: 420, bush: 220, rock: 220 };
 // Decorado detallado (expedición): lo que está a menos de NEAR_AHEAD metros usa mallas con más detalle y da sombra;
 // lo demás, versiones ligeras sin sombra. Los tipos «near» comparten colores con su versión lejana.
 const NEAR_AHEAD = 90;
-const DETAILED_CAPACITY = { coniferNear: 110, roundNear: 110, conifer: 420, round: 420, bush: 220, rock: 260, grass: 1500 };
-const GRASS_AHEAD = 110;
+const DETAILED_CAPACITY = { coniferNear: 110, roundNear: 110, conifer: 420, round: 420, bush: 220, rock: 260, grass: 900 };
+const GRASS_AHEAD = 80;
 
 const TREE_OBJECTS = ['tree', 'pine_tree', 'palm', 'olive_tree'];
 
@@ -167,7 +167,7 @@ export class RideDecor {
             const trunk = buildTrunk(3.1, 0.12, 0.25, new THREE.Color(0x7a6148));
             const capacity = this.capacity;
             this.kinds = {
-                coniferNear: [this._makeMesh(buildConifer({ tiers: 8, radial: 11, rows: 2 }), lit, capacity.coniferNear, true, true)],
+                coniferNear: [this._makeMesh(buildConifer({ tiers: 7, radial: 10, rows: 2 }), lit, capacity.coniferNear, true, true)],
                 roundNear: [
                     this._makeMesh(buildDetailedCrown(2), lit, capacity.roundNear, true, true),
                     this._makeMesh(trunk, barkMaterial, capacity.roundNear, false, true),
@@ -179,7 +179,7 @@ export class RideDecor {
                 ],
                 bush: [this._makeMesh(buildBushGeometry(), lit, capacity.bush, true, false)],
                 rock: [this._makeMesh(buildRock(), rockMaterial, capacity.rock, true, true)],
-                grass: [this._makeMesh(buildGrassTuft(9), grassMaterial, capacity.grass, true, false)],
+                grass: [this._makeMesh(buildGrassTuft(7), grassMaterial, capacity.grass, true, false)],
             };
             return;
         }
@@ -343,14 +343,19 @@ export class RideDecor {
             const squash = 0.9 + random() * 0.3;
             if (accept > (0.15 + grove * 0.85) * (0.12 + openness * 0.88)) continue;
             const isConifer = pick * (conifers + rounds) < conifers;
+            // Misma malla, siluetas distintas: pinos estrechos y altos o anchos y bajos, alguno algo torcido.
+            const slim = this.detailed ? random() : 0;
+            const width = this.detailed ? (isConifer ? 1.02 - slim * 0.42 : 0.88 + slim * 0.3) : 1;
+            const stretch = this.detailed && isConifer ? 0.8 + slim * 0.65 : 1;
+            const lean = this.detailed ? (random() - 0.5) * 0.09 : 0;
             out.push({
                 kind: isConifer ? 'conifer' : 'round',
                 ...point,
-                scale,
-                sy: scale * squash,
+                scale: scale * width,
+                sy: scale * squash * stretch,
                 yaw,
-                tiltX: 0,
-                tiltZ: 0,
+                tiltX: lean,
+                tiltZ: lean * 0.6,
                 sink: -0.15,
                 hue,
             });
@@ -378,13 +383,14 @@ export class RideDecor {
         }
 
         // Matas que se comen el borde del arcén (en la nieve asoman pocas).
-        const grassAttempts = this.detailed ? (this.palettes.snowy ? 24 : 190) : 0;
+        const grassAttempts = this.detailed ? (this.palettes.snowy ? 40 : 250) : 0;
         for (let i = 0; i < grassAttempts; i++) {
             const point = roadside(4.5, 17, 1.9, 1);
             const scale = 0.28 + random() * 0.34;
             const yaw = random() * Math.PI * 2;
             const hue = random();
-            if (!point) continue;
+            // Agrupadas en manchas, no repartidas por igual.
+            if (!point || fbm(point.x * 0.11, point.z * 0.11, 2) < 0.5) continue;
             out.push({ kind: 'grass', ...point, scale, sy: scale * (0.7 + random() * 0.5), yaw, tiltX: 0, tiltZ: 0, sink: -0.05, hue });
         }
 
@@ -448,7 +454,7 @@ export class RideDecor {
             const ahead = (k - this.centerCell) * CELL;
             const near = this.detailed && ahead > -60 && ahead < NEAR_AHEAD;
             for (const p of placements) {
-                if (p.kind === 'grass' && (ahead < -40 || ahead > GRASS_AHEAD)) continue;
+                if (p.kind === 'grass' && (ahead < -20 || ahead > GRASS_AHEAD)) continue;
                 const wanted = near && (p.kind === 'conifer' || p.kind === 'round') ? `${p.kind}Near` : p.kind;
                 const kind = counts[wanted] < capacity[wanted] ? wanted : p.kind;
                 const slot = counts[kind];

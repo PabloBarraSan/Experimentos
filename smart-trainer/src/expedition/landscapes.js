@@ -80,12 +80,13 @@ const POOLS = [
 
 /** Mayor potencia objetivo (fracción de FTP) que se sostiene al menos `minSeconds` en total. */
 export function peakIntensity(workout, ftp = 200, minSeconds = 60) {
+    const safeFtp = Math.max(50, Number(ftp) || 200);
     const efforts = expandBlocks(workout?.blocks || [])
         .filter((block) => block.duration > 0)
         .map((block) => {
-            const watts = (elapsed) => Number(getTargetAtTime(block, elapsed, ftp).power) || 0;
+            const watts = (elapsed) => Number(getTargetAtTime(block, elapsed, safeFtp).power) || 0;
             // En una rampa cuenta la media: su final solo se toca un instante.
-            return { seconds: block.duration, intensity: (watts(0) + watts(block.duration)) / (2 * ftp) };
+            return { seconds: block.duration, intensity: (watts(0) + watts(block.duration)) / (2 * safeFtp) };
         })
         .sort((a, b) => b.intensity - a.intensity);
     let seconds = 0;
@@ -104,14 +105,14 @@ export function landscapeFor(workout, ftp) {
 }
 
 /** Bloques que cuentan como serie, con su número: { blockIndex, start, number, total }. */
-export function workoutSeries(blocks, ftp) {
+export function workoutSeries(blocks, ftp, powerScale = 1) {
     const series = [];
     let start = 0;
     (blocks || []).forEach((block, blockIndex) => {
         const watts = Number(getTargetAtTime(block, 0, ftp).power) || 0;
         const isWork = block.type === BLOCK_TYPES.INTERVAL
             || (block.type === BLOCK_TYPES.STEADY && watts >= ftp * 0.76);
-        if (isWork && block.duration >= 30) series.push({ blockIndex, start, duration: block.duration, watts: Math.round(watts) });
+        if (isWork && block.duration >= 30) series.push({ blockIndex, start, duration: block.duration, watts: Math.round(watts * powerScale) });
         start += block.duration;
     });
     return series.map((item, index) => ({ ...item, number: index + 1, total: series.length }));

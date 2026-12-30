@@ -970,7 +970,7 @@ export function ExpeditionView({
                 workoutStrip.setBlockRemaining(tick.blockRemainingTime);
                 const progress = Math.max(0, Math.min(1, tick.totalElapsedTime / totalDuration));
                 routeProgressFill.style.width = `${Math.round(progress * 100)}%`;
-                renderer?.update({ progress });
+                renderer?.update({ progress, elapsed: tick.totalElapsedTime });
                 workoutStrip.setProgress(tick.totalElapsedTime);
                 racePanel.update(renderer?.getRaceStatus?.());
                 const countdown = Math.ceil(tick.blockRemainingTime);
