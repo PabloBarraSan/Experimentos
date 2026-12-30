@@ -23,7 +23,8 @@ describe('paisaje de cada entrenamiento', () => {
     });
 
     it('entrenos distintos del plan varían de paisaje, y todos existen', () => {
-        for (const percent of [65, 80, 95]) expect(variety(percent).size).toBe(3);
+        for (const percent of [65, 80]) expect(variety(percent).size).toBe(3);
+        expect(variety(95).size).toBe(4);
         expect(variety(110).size).toBe(2);
         for (const percent of [65, 80, 95, 110]) variety(percent).forEach((id) => expect(LANDSCAPES[id]).toBeTruthy());
     });

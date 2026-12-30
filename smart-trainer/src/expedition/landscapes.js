@@ -74,7 +74,7 @@ export const LANDSCAPES = {
 const POOLS = [
     { upTo: 0.76, ids: ['aurora', 'olive', 'mist'] },          // rodaje y zona 2
     { upTo: 0.87, ids: ['autumn', 'olive', 'aurora'] },        // tempo
-    { upTo: 1.03, ids: ['alpine', 'autumn', 'north'] },        // sweet spot y umbral
+    { upTo: 1.03, ids: ['autumn', 'alpine', 'olive', 'north'] },// sweet spot y umbral
     { upTo: Infinity, ids: ['north', 'alpine'] },              // VO2max y sprints
 ];
 
