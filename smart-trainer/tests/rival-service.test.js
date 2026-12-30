@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-    compareSeries, drawnGap, isDemoSession, pickRival, pulseCounts, pulseUntil, rivalPower, seriesRecord, summarizeSeries, summarizeSession, traceAt,
+    compareSeries, drawnGap, isDemoSession, pickRival, pulseCounts, pulseUntil, rivalPoint, rivalPower, seriesRecord, summarizeSeries, summarizeSession,
 } from '../src/game/RivalService.js';
+import { createTelemetryPipeline } from '../src/telemetry/TelemetryPipeline.js';
 import { stepSpeed } from '../src/ride/RidePhysics.js';
 
 /** Sesión con un calentamiento y series: [vatios, segundos, pulso]. */
@@ -61,6 +62,16 @@ describe('elección del rival', () => {
 });
 
 describe('emparejar un entrenamiento consigo mismo', () => {
+    it('gana el día igual aunque ayer hubiera una sola serie, y no se repite rival', () => {
+        const three = [[200, 600, 140], [200, 600, 143], [200, 600, 146]];
+        const days = [session('2026-12-29', [[200, 600, 130]]), session('2026-12-20', three)].map(summarizeSession);
+        const rival = pickRival(plan([200, 600], [200, 600], [200, 600]), days, 225, NOW);
+        expect(rival.date).toBe('2026-12-20');
+        expect([...rival.series.values()].map((item) => item.heartRate)).toEqual([140, 143, 146]);
+        const short = pickRival(plan([200, 600], [200, 600], [200, 600]), [summarizeSession(session('2026-12-20', three.slice(0, 2)))], 225, NOW);
+        expect([...short.series.keys()]).toEqual([1, 3]);
+    });
+
     it('cada serie encuentra la suya aunque haya activaciones, rampas y segundos de más o de menos', () => {
         const items = [[270, 30], [270, 30], [250, 300], [250, 300], [250, 300]];
         for (const jitter of [-1, 0, 1]) {
@@ -119,10 +130,38 @@ describe('duelo', () => {
         expect(rivalPower({ power: 200, heartRate: null }, 130)).toBe(200);
     });
 
-    it('sigue la traza entre puntos y se queda en el último', () => {
-        const trace = [{ t: 0, power: 100, heartRate: 100 }, { t: 10, power: 200, heartRate: 120 }];
-        expect(traceAt(trace, 5)).toMatchObject({ power: 150, heartRate: 110 });
-        expect(traceAt(trace, 99).power).toBe(200);
+    it('repetir la misma serie acaba en empate, sea como sea el arranque', () => {
+        for (const [from, ramp] of [[100, 0.1], [100, 3], [80, 15], [230, 3]]) {
+            const power = (t) => from + (210 - from) * Math.max(0, Math.min(1, t / ramp));
+            const points = Array.from({ length: 600 }, (_, s) => ({ elapsedSeconds: s, blockIndex: 1, power: power(s), targetPower: 210 }));
+            const { trace } = summarizeSeries(points, 225)[0];
+            const pipeline = createTelemetryPipeline();
+            const road = { grade: 3, mass: 80, cda: 0.32, dt: 0.05 };
+            const speeds = [6, 6];
+            let shown = from;
+            let gap = 0;
+            for (let i = -100; i < 12000; i += 1) {
+                const t = i * 0.05;
+                if (i % 5 === 0) shown = pipeline.ingest({ power: power(t) }, 1e6 + t * 1000).display.power;
+                if (i < 0) continue;
+                speeds[0] = stepSpeed(speeds[0], { ...road, power: shown });
+                speeds[1] = stepSpeed(speeds[1], { ...road, power: rivalPoint(trace, t, from).power });
+                gap += (speeds[0] - speeds[1]) * 0.05;
+            }
+            expect(Math.abs(gap), `${from} W, ${ramp} s`).toBeLessThan(0.6);
+        }
+    });
+});
+
+describe('pulsómetro cortado', () => {
+    const withPulse = (valid) => summarizeSeries(Array.from({ length: 600 }, (_, s) => ({
+        elapsedSeconds: s, blockIndex: 0, power: 200, targetPower: 200, heartRate: valid(s) ? 130 : 0,
+    })), 225)[0].heartRate;
+
+    it('unas pocas lecturas sueltas o un rato corto no bastan para comparar el pulso', () => {
+        expect(withPulse((s) => s % 5 === 0)).toBeNull();
+        expect(withPulse((s) => s < 200)).toBeNull();
+        expect(withPulse((s) => s < 480)).toBe(130);
     });
 });
 

@@ -10,8 +10,10 @@ const WORK_INTENSITY = 0.76;     // fracción de FTP desde la que un bloque cuen
 const MIN_SERIES_SECONDS = 25;   // medidos: a una serie de 30 s le pueden faltar muestras en los extremos
 const RAMP_CHANGE = 0.08;        // si el objetivo cambia más que esto dentro del bloque, es una rampa
 const TRACE_STEP = 5;            // s por punto de la traza guardada
+const DISPLAY_LAG = 1;           // s: en pantalla, media de los últimos 3 s (1,5 de retraso), menos medio de cada muestra
 const PULSE_FROM = 60;           // s: al empezar, el pulso aún está subiendo y no dice nada
 const PULSE_MIN_SECONDS = 120;   // s de pulso, pasados los anteriores, para poder compararlo
+const PULSE_COVERAGE = 2 / 3;    // parte de la serie con pulso para que su media valga
 const PULSE_EASE = 30;           // s que tarda en contar del todo, para que el rival no pegue un tirón
 const PULSE_RANGE = [0.88, 1.12];
 const MIN_SCORE = 0.5;
@@ -45,11 +47,15 @@ export function summarizeSeries(dataPoints, ftp) {
             if (!buckets.has(key)) buckets.set(key, []);
             buckets.get(key).push(point);
         }
-        const beating = (list) => list.map((point) => Number(point.heartRate) || 0).filter((value) => value > 0);
+        // Un tramo con el pulsómetro cortado más de la mitad del tiempo se queda sin pulso.
+        const pulse = (list) => {
+            const beats = list.map((point) => Number(point.heartRate) || 0).filter((value) => value > 0);
+            return beats.length * 2 >= list.length ? mean(beats) || null : null;
+        };
         const trace = [...buckets].map(([key, list]) => ({
             t: key * TRACE_STEP,
             power: mean(list.map((point) => Number(point.power) || 0)),
-            heartRate: mean(beating(list)) || null,
+            heartRate: pulse(list),
         }));
         const targets = points.map((point) => Number(point.targetPower) || 0);
         const steady = targets.slice(2, -2);
@@ -70,7 +76,8 @@ export function summarizeSeries(dataPoints, ftp) {
 /** Pulso medio hasta `seconds`, sin el arranque; null si no hay bastante para comparar. */
 export function pulseUntil(trace, seconds) {
     const beats = trace.filter((point) => point.t >= PULSE_FROM && point.t < seconds && point.heartRate).map((point) => point.heartRate);
-    return beats.length * TRACE_STEP >= PULSE_MIN_SECONDS ? mean(beats) : null;
+    const needed = Math.max(PULSE_MIN_SECONDS, (seconds - PULSE_FROM) * PULSE_COVERAGE);
+    return beats.length * TRACE_STEP >= needed ? mean(beats) : null;
 }
 
 /** Lo que se guarda en memoria de cada sesión del historial; null si no sirve de rival. */
@@ -88,6 +95,35 @@ function likeness(a, b) {
     return watts > 0.12 || length > 0.85 ? 0 : 1 - watts * 3 - length * 0.4;
 }
 
+/** Si dos series ({ watts, seconds }) se parecen lo bastante para correr una contra otra. */
+export function comparable(a, b) {
+    return likeness(a, b) > 0;
+}
+
+/**
+ * Empareja las series de hoy con las de otro día sin repetir ninguna y en el mismo orden: la primera contra la primera y
+ * la segunda contra la segunda, porque el cansancio también se compara. Devuelve las parejas [hoy, otro día, parecido].
+ */
+function alignSeries(planned, past) {
+    // Redondeado: un segundo de más o de menos no debe descolocar a las siguientes.
+    const like = planned.map((item) => past.map((other) => Math.round(likeness(item, other) * 20) / 20));
+    const best = Array.from({ length: planned.length + 1 }, () => new Array(past.length + 1).fill(0));
+    const paired = (i, j) => (like[i][j] > 0 ? like[i][j] * planned[i].seconds + best[i + 1][j + 1] : -1);
+    for (let i = planned.length - 1; i >= 0; i -= 1) {
+        for (let j = past.length - 1; j >= 0; j -= 1) best[i][j] = Math.max(paired(i, j), best[i + 1][j], best[i][j + 1]);
+    }
+    const pairs = [];
+    for (let i = 0, j = 0; i < planned.length && j < past.length;) {
+        if (paired(i, j) >= best[i][j] - 1e-6) {
+            pairs.push([planned[i], past[j], like[i][j]]);
+            i += 1;
+            j += 1;
+        } else if (best[i][j + 1] >= best[i + 1][j]) j += 1;
+        else i += 1;
+    }
+    return pairs;
+}
+
 /**
  * Elige la sesión anterior más parecida (a igualdad, la más reciente) y empareja sus series con las de hoy.
  * @param {Array} plan - workoutSeries del entrenamiento: { blockIndex, duration, watts }
@@ -99,40 +135,29 @@ export function pickRival(plan, history, ftp, now = Date.now()) {
         .filter((item) => item.watts >= ftp * WORK_INTENSITY)
         .map((item) => ({ blockIndex: item.blockIndex, watts: item.watts, seconds: item.duration }));
     if (!planned.length) return null;
+    const totalSeconds = planned.reduce((sum, item) => sum + item.seconds, 0);
     let best = null;
     for (const session of history) {
-        const series = new Map();
-        let total = 0;
-        planned.forEach((item, index) => {
-            // Entre las parecidas, la primera contra la primera y la segunda contra la segunda: el cansancio también se
-            // compara. Contar solo las parecidas evita que una activación de más descoloque a las siguientes.
-            const alike = session.series.filter((past) => !past.free && likeness(item, past) > 0);
-            const order = planned.slice(0, index).filter((other) => likeness(item, other) > 0).length;
-            const past = alike[Math.min(order, alike.length - 1)];
-            if (!past) return;
-            series.set(item.blockIndex, past);
-            total += likeness(item, past);
-        });
+        const pairs = alignSeries(planned, session.series.filter((past) => !past.free));
+        const series = new Map(pairs.map(([item, past]) => [item.blockIndex, past]));
         const days = Math.max(0, now - new Date(session.date).getTime()) / 86400000;
-        const score = total / planned.length;
+        // Pesa el tiempo: una serie larga sin pareja resta más que una activación.
+        const score = pairs.reduce((sum, [item, , like]) => sum + like * item.seconds, 0) / totalSeconds;
         const ranked = score - Math.min(0.3, days / 300);
         if (score >= MIN_SCORE && (!best || ranked > best.ranked)) best = { date: session.date, series, ranked };
     }
     return best && { date: best.date, series: best.series };
 }
 
-/** Punto de la traza del rival en el segundo `t` de la serie. */
-export function traceAt(trace, t) {
-    const index = Math.max(0, trace.findLastIndex((point) => point.t <= t));
-    const from = trace[index];
-    const to = trace[index + 1];
-    if (!to) return { ...from, t };
-    const fraction = Math.max(0, Math.min(1, (t - from.t) / (to.t - from.t)));
-    return {
-        t,
-        power: from.power + (to.power - from.power) * fraction,
-        heartRate: from.heartRate && to.heartRate ? from.heartRate + (to.heartRate - from.heartRate) * fraction : from.heartRate,
-    };
+/**
+ * Punto del rival en el segundo `t` de la serie, con el mismo retraso que llevan tus vatios en pantalla. Mientras dura ese
+ * retraso rueda con `startPower`, los vatios con los que llegas tú. Cada tramo se aplica entero y sin suavizar: así gasta
+ * la misma energía que gastaste entonces y una serie calcada acaba en empate.
+ */
+export function rivalPoint(trace, t, startPower) {
+    const at = t - DISPLAY_LAG;
+    if (at < 0) return { ...trace[0], power: startPower };
+    return { ...trace[Math.max(0, trace.findLastIndex((point) => point.t <= at))], t: at };
 }
 
 /** Si un duelo de `seconds` da para comparar el pulso; en los cortos aún está subiendo y solo cuentan los vatios. */

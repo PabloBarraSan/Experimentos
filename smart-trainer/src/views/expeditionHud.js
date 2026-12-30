@@ -215,11 +215,11 @@ export function createDuelPanel() {
         get visible() { return !element.hidden; },
         showNext(date, detailText) { show(['Próximo rival', `Tú, ${date}`, detailText]); },
         showGap(date, gap, detailText) {
-            const metres = Math.round(gap);
+            const metres = Math.abs(gap) < 1 ? 0 : Math.round(gap);
             show([`Tú, ${date}`, metres ? `${metres > 0 ? '+' : '−'}${Math.abs(metres)} m` : 'Igualados', detailText], tone(gap));
         },
         showOutcome(gap, date) {
-            show([`Tú, ${date}`, duelOutcome(gap), `Por ${Math.abs(Math.round(gap))} m`], tone(gap));
+            show([`Tú, ${date}`, duelOutcome(gap), Math.abs(gap) < 1 ? 'Menos de 1 m' : `Por ${Math.abs(Math.round(gap))} m`], tone(gap));
         },
         hide() { element.hidden = true; },
     };

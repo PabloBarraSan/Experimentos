@@ -8,7 +8,7 @@ import { clearActiveSession, closeOrphanDraft, mapSessions } from '../storage/se
 import { getCoachingState, getHeartRateZone } from '../game/CoachingEngine.js';
 import { AudioCueService } from '../game/AudioCueService.js';
 import {
-    compareSeries, pickRival, pulseCounts, rivalPower, seriesRecord, shortDate, summarizeSeries, summarizeSession, traceAt,
+    comparable, compareSeries, pickRival, pulseCounts, rivalPoint, rivalPower, seriesRecord, shortDate, summarizeSeries, summarizeSession,
 } from '../game/RivalService.js';
 import { createWorkoutControls } from './workoutControls.js';
 import './expedition-hud.css';
@@ -303,6 +303,7 @@ export function ExpeditionView({
         const applied = controller?.setIntensity(percent) ?? percent;
         workoutControls.setIntensity(applied);
         syncFocusBlock();
+        rematchRivals();
         // La ruta se replanifica con la nueva intensidad (la velocidad prevista cambia).
         if (routeSynced) {
             renderer?.syncWorkout?.({ powerScale: applied / 100, elapsed: latestTick?.totalElapsedTime || 0, force: true });
@@ -317,7 +318,10 @@ export function ExpeditionView({
     const workoutControls = createWorkoutControls({
         onIntensityChange: changeIntensity,
         onSkip: () => {
+            // Se marca antes: al saltar, el cambio de bloque llega dentro de la misma llamada.
+            cutShort = true;
             if (controller?.skipBlock()) showStagePrompt('Bloque saltado');
+            else cutShort = false;
         },
         onExtend: (seconds) => {
             if (controller?.extendBlock(seconds)) showStagePrompt(`Bloque alargado ${Math.round(seconds / 60)} min`);
@@ -600,9 +604,11 @@ export function ExpeditionView({
     // Tu rival eres tú: resumen de tus sesiones anteriores, la elegida para hoy y el duelo de la serie en curso.
     const historyReady = mapSessions(summarizeSession).catch(() => []);
     let history = [];
-    let rival = null;
-    let duel = null; // { past, index, limit }
+    const rivals = new Map(); // índice de bloque -> { date, past }: la serie de otro día contra la que se corre
+    let duel = null; // { past, date, index, limit, gap, elapsed }
+    let cutShort = false; // la serie en curso se ha saltado o la sesión se ha terminado a mano
     let lastHeartRate = null;
+    let lastPower = 0;
     let celebrateUntil = 0;
     const duels = []; // metros de diferencia al acabar cada duelo
     const ownSeries = []; // series ya hechas hoy: también cuentan como marca a batir
@@ -855,12 +861,13 @@ export function ExpeditionView({
                     const blockStart = blocks.slice(0, block.index ?? 0).reduce((sum, item) => sum + item.duration, 0);
                     renderer?.syncWorkout?.({ blocks, elapsed: blockStart });
                 }
-                const finishedLap = lapTracker.start(block, block.index ?? 0);
-                endDuel();
+                const finished = closeSeries();
+                lapTracker.start(block, block.index ?? 0);
                 clearTimeout(seriesCardTimeout);
-                const wasSeries = planSeries().some((item) => item.blockIndex === finishedLap?.index);
-                if (wasSeries && finishedLap.seconds >= 25) {
-                    seriesCard.show(blockTitle(finishedLap, finishedLap.index, planSeries()), finishedLap, judgeSeries(finishedLap));
+                if (finished) {
+                    const { lap, outcome } = finished;
+                    if (outcome?.record) audio.cue('record');
+                    seriesCard.show(blockTitle(lap, lap.index, planSeries()), lap, outcome);
                     // En el descanso se queda hasta la serie siguiente; si se enlaza con otro esfuerzo, solo un momento.
                     if (block.type !== BLOCK_TYPES.REST) seriesCardTimeout = setTimeout(hideSeriesCard, 8000);
                 } else {
@@ -915,6 +922,7 @@ export function ExpeditionView({
             recoveredSession: resume ? recoveredSession : null,
             startAtSeconds,
         });
+        if (viewClosed) return;
         // Ruta del entrenamiento completo, con el ciclista donde toca si se reanuda o se empieza más tarde.
         renderer?.setWorkout?.({
             blocks: controller.getBlocks(),
@@ -927,12 +935,16 @@ export function ExpeditionView({
             if (viewClosed) return;
             history = sessions.filter((session) => session.id !== controller.session?.id);
             // El modo visual compatible (sin 3D) no mide distancias: ahí no hay duelo.
-            rival = visualSettings.duel === false || !renderer?.getDuelGap ? null : pickRival(planSeries(), history, planFtp);
+            matchRivals();
             // Si el entrenamiento empieza por una serie, el duelo arranca en cuanto hay rival.
             if (lastBlock && !duel) startDuel(lastBlock);
             applyResponsiveLayout();
         });
         await wakeLock.acquire();
+        if (viewClosed) {
+            wakeLock.release();
+            return;
+        }
 
         if (isDemo) {
             demoInterval = setInterval(() => {
@@ -1025,78 +1037,130 @@ export function ExpeditionView({
         });
     }
 
+    /** Busca rival para las series desde `from`, con los vatios de la intensidad elegida. */
+    function matchRivals(from = 0) {
+        for (const index of rivals.keys()) if (index >= from) rivals.delete(index);
+        if (visualSettings.duel === false || !renderer?.getDuelGap) return;
+        const intensity = (controller?.getAssistState?.().intensity || 100) / 100;
+        const found = pickRival(planSeries().map((item) => ({ ...item, watts: item.watts * intensity })), history, planFtp);
+        found?.series.forEach((past, index) => { if (index >= from) rivals.set(index, { date: found.date, past }); });
+    }
+
+    /** Al cambiar la intensidad, las series que faltan buscan otro rival y la de ahora lo pierde si ya no se le parece. */
+    function rematchRivals() {
+        if (!lastBlock) return;
+        const index = lastBlock.index ?? 0;
+        matchRivals(index + 1);
+        const now = planSeries().find((item) => item.blockIndex === index);
+        const current = rivals.get(index);
+        const intensity = (controller?.getAssistState?.().intensity || 100) / 100;
+        if (now && current && !comparable({ watts: now.watts * intensity, seconds: now.duration }, current.past)) {
+            rivals.delete(index);
+            cancelDuel();
+        }
+        if (!duel && !duels.length) showNextRival(index);
+        applyResponsiveLayout();
+    }
+
     /** Empieza el duelo si el bloque es una serie con rival; si no, enseña quién espera en la siguiente. */
     function startDuel(block) {
         const index = block.index ?? 0;
-        const past = rival?.series.get(index);
-        if (past) {
-            // El rival solo corre lo que duró su serie: si la de hoy es más larga, el duelo acaba antes.
-            duel = { past, index, limit: Math.min(past.seconds, block.duration) };
-            updateDuel(latestTick?.currentBlockIndex === index ? latestTick.blockElapsedTime : 0);
+        const found = rivals.get(index);
+        if (found) {
+            // El rival solo corre lo que duró su serie: si la de hoy es más larga, el duelo acaba antes. Lo arranca el
+            // primer tick, que dice por qué segundo va el bloque (al recuperar una sesión puede ir por el final).
+            duel = { ...found, index, limit: Math.min(found.past.seconds, block.duration) };
+            if (latestTick?.currentBlockIndex === index) updateDuel(latestTick.blockElapsedTime);
         } else if (!duels.length) {
             showNextRival(index);
         }
     }
 
     function showNextRival(index) {
-        const next = planSeries().find((item) => item.blockIndex > index && rival?.series.has(item.blockIndex));
-        if (!next) return;
-        const past = rival.series.get(next.blockIndex);
-        duelPanel.showNext(shortDate(rival.date), `${Math.round(past.watts)} W · ${formatDuration(past.seconds)}`);
+        const next = planSeries().find((item) => item.blockIndex > index && rivals.has(item.blockIndex));
+        if (!next) {
+            duelPanel.hide();
+            return;
+        }
+        const { date, past } = rivals.get(next.blockIndex);
+        duelPanel.showNext(shortDate(date), `${Math.round(past.watts)} W · ${formatDuration(past.seconds)}`);
     }
 
     function updateDuel(elapsed) {
         if (!duel) return;
+        const starting = duel.elapsed === undefined;
+        // Con la serie ya avanzada saldríais igualados sin haberlo corrido: no decidiría nada.
+        if (starting && elapsed > duel.limit * 0.1) {
+            const { index } = duel;
+            cancelDuel();
+            if (!duels.length) showNextRival(index);
+            applyResponsiveLayout();
+            return;
+        }
         if (elapsed >= duel.limit) {
             endDuel();
             return;
         }
-        const point = traceAt(duel.past.trace, elapsed);
+        if (starting) duel.startPower = lastPower;
+        const point = rivalPoint(duel.past.trace, elapsed, duel.startPower);
         const heartRate = pulseCounts(duel.limit) ? lastHeartRate : null;
         renderer?.update({ duelPower: rivalPower(point, heartRate), duelSeries: duel.index });
         const beats = heartRate && point.heartRate ? Math.round(heartRate - point.heartRate) : null;
         duel.gap = renderer.getDuelGap() ?? 0;
         duel.elapsed = elapsed;
-        duelPanel.showGap(shortDate(rival.date), duel.gap, beats === null
+        duelPanel.showGap(shortDate(duel.date), duel.gap, beats === null
             ? `Iba a ${Math.round(point.power)} W`
             : beats === 0 ? 'Mismo pulso' : `Llevas ${Math.abs(beats)} lpm ${beats > 0 ? 'más' : 'menos'}`);
+        if (starting) applyResponsiveLayout();
+    }
+
+    function cancelDuel() {
+        if (!duel) return;
+        duel = null;
+        renderer?.update({ duelPower: null });
+        duelPanel.hide();
     }
 
     function endDuel() {
         if (!duel) return;
-        const { gap, elapsed, limit } = duel;
-        duel = null;
-        renderer?.update({ duelPower: null });
+        const { gap, elapsed, limit, date } = duel;
+        cancelDuel();
         // Una serie saltada no la gana nadie.
-        if (elapsed >= limit * 0.9) {
-            duels.push(gap);
-            duelPanel.showOutcome(gap, shortDate(rival.date));
-        } else {
-            duelPanel.hide();
-        }
+        if (cutShort || !(elapsed >= limit * 0.9)) return;
+        duels.push(gap);
+        duelPanel.showOutcome(gap, shortDate(date));
+    }
+
+    /** Cierra la vuelta en curso, su duelo y su marca. Devuelve { lap, outcome } si era una serie; si no, null. */
+    function closeSeries() {
+        endDuel();
+        const lap = lapTracker.close();
+        const isSeries = lap?.seconds >= 25 && planSeries().some((item) => item.blockIndex === lap.index);
+        const outcome = isSeries ? judgeSeries(lap) : null;
+        cutShort = false;
+        return isSeries ? { lap, outcome } : null;
     }
 
     /** Compara la serie recién hecha con la del rival y con tus marcas. */
     function judgeSeries(lap) {
         const current = summarizeSeries(controller?.session?.dataPoints, planFtp).findLast((item) => item.blockIndex === lap.index);
         const planned = planSeries().find((item) => item.blockIndex === lap.index);
-        if (!current || current.seconds < planned.duration * 0.95) return null;
+        // Saltada antes de tiempo no hay marca; el margen es para las muestras que falten en los extremos.
+        if (!current || current.seconds < planned.duration * (cutShort ? 1 : 0.95)) return null;
         // La tarjeta y el resumen enseñan la misma media con la que se compara (sin el filtro de los números en vivo).
         lap.avgPower = Math.round(current.watts);
         if (lap.avgTarget) lap.percent = Math.round((lap.avgPower / lap.avgTarget) * 100);
         const record = isDemo ? null : seriesRecord(current, [...history.flatMap((session) => session.series), ...ownSeries]);
         ownSeries.push(current);
-        const past = rival?.series.get(lap.index);
+        const past = rivals.get(lap.index)?.past;
         if (!record && !past) return null;
-        const text = record === 'power' ? `Tu mejor serie de ${formatDuration(planned.duration)}`
+        const asPlanned = Math.abs(current.seconds / planned.duration - 1) <= 0.05; // si no, se ha alargado
+        const text = record === 'power' ? `Tu mejor serie de ${formatDuration(asPlanned ? planned.duration : Math.round(current.seconds))}`
             : record === 'pulse' ? `Tu pulso más bajo a ${Math.round(current.watts)} W`
                 : compareSeries(current, past);
         const outcome = { text, record };
         lapOutcomes.set(lap.index, outcome);
-        if (record) {
-            celebrateUntil = performance.now() + 7000;
-            audio.cue('record');
-        }
+        if (record) celebrateUntil = performance.now() + 7000;
         return outcome;
     }
 
@@ -1113,6 +1177,7 @@ export function ExpeditionView({
         const power = Math.max(0, frame.display.power || 0);
         const cadence = Math.max(0, frame.display.cadence || 0);
         lastCadence = cadence;
+        lastPower = power;
         const hr = frame.display.heartRate;
         actualCadence.textContent = `${Math.round(cadence)} RPM`;
         const hrZone = getHeartRateZone(hr, state.settings.maxHR, state.settings.restingHR);
@@ -1218,6 +1283,9 @@ export function ExpeditionView({
     }
 
     async function showResult(session) {
+        // El entrenamiento puede acabar en una serie: no hay otro bloque que la cierre.
+        if (session.status !== 'completed') cutShort = true;
+        closeSeries();
         cleanupRuntime();
         controls.style.display = 'none';
         pauseOverlay.style.display = 'none';

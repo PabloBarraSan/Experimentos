@@ -375,6 +375,8 @@ export class SessionController {
             this.emitState();
             throw error;
         }
+        // Se ha salido de la vista mientras el rodillo arrancaba: nadie podría parar esta sesión.
+        if (this.destroyed) return this.session;
         this.state = SESSION_STATE.RUNNING;
         this.autosaveId = setInterval(() => {
             this.saveDraft().catch((error) => this.debug?.log('autosave.error', { error }));
@@ -553,6 +555,7 @@ export class SessionController {
     }
 
     destroy() {
+        this.destroyed = true;
         this.debug?.log('controller.destroy', { state: this.state, player: this.player?.getState() });
         this.player?.stop();
         if (this.autosaveId) clearInterval(this.autosaveId);

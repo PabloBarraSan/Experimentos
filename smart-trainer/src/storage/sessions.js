@@ -224,8 +224,12 @@ export async function mapSessions(pick) {
                 resolve(picked);
                 return;
             }
-            const item = pick(normalizeSession(cursor.value));
-            if (item != null) picked.push(item);
+            try {
+                const item = pick(normalizeSession(cursor.value));
+                if (item != null) picked.push(item);
+            } catch (error) {
+                console.warn('Sesión ilegible, se ignora:', cursor.primaryKey, error); // una mala no tumba el resto
+            }
             cursor.continue();
         };
         request.onerror = () => reject(request.error);

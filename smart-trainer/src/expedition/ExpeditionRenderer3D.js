@@ -764,9 +764,12 @@ class ExpeditionRenderer3D {
         }
         // Cada serie empieza igualada, también si se enlazan dos sin descanso.
         if (this.duel?.series !== this.state.duelSeries) this.duel = null;
+        const starting = !this.duel;
         this.duel ||= { series: this.state.duelSeries, distance: this.visualDistance, speed: this.playerSpeed };
         const { duel } = this;
-        if (active) {
+        if (starting) {
+            // Tu distancia ya lleva el avance de este fotograma: el rival no lo repite.
+        } else if (active) {
             duel.speed = stepSpeed(duel.speed, {
                 power: Math.max(0, duelPower),
                 grade: this.gradeAt(duel.distance),
