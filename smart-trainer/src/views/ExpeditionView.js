@@ -10,6 +10,7 @@ import { AudioCueService } from '../game/AudioCueService.js';
 import {
     comparable, compareSeries, pickRival, pulseCounts, rivalPoint, rivalPower, seriesRecord, shortDate, summarizeSeries, summarizeSession,
 } from '../game/RivalService.js';
+import { VoiceCoach, duelPhrase, duelResultPhrase, nextSeriesPhrase, seriesEndPhrase, seriesMoment } from '../game/VoiceCoach.js';
 import { createWorkoutControls } from './workoutControls.js';
 import './expedition-hud.css';
 import { createSessionResult } from '../components/SessionResult.js';
@@ -279,9 +280,20 @@ export function ExpeditionView({
     const soundPrefs = getSoundPrefs();
     ambient.setVolume(soundPrefs.volume);
     ambient.setEnabled(soundPrefs.enabled);
+    ambient.setPlace(mission.world);
     const soundButton = button({
         text: `SONIDO · ${soundPrefs.enabled ? 'Sí' : 'No'}`,
         attrs: { 'aria-label': 'Activar o silenciar el sonido ambiente' },
+        className: 'hud-btn',
+    });
+    const voice = new VoiceCoach({
+        enabled: soundPrefs.voice ?? state.settings.soundEnabled !== false,
+        volume: (state.settings.soundVolume ?? 0.55) / 0.55,
+        onSpeaking: (speaking) => ambient.duck(speaking),
+    });
+    const voiceButton = button({
+        text: `VOZ · ${voice.enabled ? 'Sí' : 'No'}`,
+        attrs: { 'aria-label': 'Activar o silenciar la voz' },
         className: 'hud-btn',
     });
     const visualControls = div({
@@ -296,7 +308,7 @@ export function ExpeditionView({
             justifyContent: 'flex-end',
             pointerEvents: 'auto',
         },
-        children: [cameraButton, hudButton, sizeButton, soundButton],
+        children: [cameraButton, hudButton, sizeButton, soundButton, voiceButton],
     });
     // Controles del entrenamiento (intensidad, saltar/alargar bloque, ERG), encima de pausa y finalizar.
     const changeIntensity = (percent) => {
@@ -617,6 +629,8 @@ export function ExpeditionView({
     // La ruta sigue al entrenamiento en directo (bloques saltados o alargados, intensidad) una vez colocada al empezar.
     let routeSynced = false;
     let lastCountdownSecond = null;
+    let earlyResult = null; // { gap, at }: duelo resuelto con la serie aún en marcha, pendiente de decir
+    const spoken = new Set(); // avisos de voz ya dichos en el bloque en curso
     let seriesCardTimeout = null;
     let previousCoachStatus = 'adapting';
     const reachedCheckpoints = new Set();
@@ -812,6 +826,7 @@ export function ExpeditionView({
                     documentVisibility: document.visibilityState,
                 });
                 renderer?.update({ paused: sessionState !== SESSION_STATE.RUNNING });
+                if (sessionState === SESSION_STATE.PAUSED) voice.stop();
                 // Pedaleando, los controles se esconden; en pausa o fuera de la sesión quedan a la vista.
                 if (sessionState === SESSION_STATE.RUNNING) {
                     revealChrome();
@@ -839,6 +854,7 @@ export function ExpeditionView({
             onPlanChange: ({ totalDuration: nextTotal, blocks }) => {
                 // Bloque saltado o alargado: nuevo total, y la barra del entrenamiento se redibuja con la duración real.
                 totalDuration = Math.max(1, nextTotal);
+                spoken.clear(); // al alargar el bloque, sus avisos vuelven a tocar
                 syncFocusBlock();
                 const nextStrip = createWorkoutStrip({ workout, ftp: state.settings.ftp, totalDuration, blocks });
                 nextStrip.element.append(coachRow);
@@ -862,6 +878,9 @@ export function ExpeditionView({
                     renderer?.syncWorkout?.({ blocks, elapsed: blockStart });
                 }
                 const finished = closeSeries();
+                spoken.clear();
+                announceBlock(block, finished);
+                earlyResult = null;
                 lapTracker.start(block, block.index ?? 0);
                 clearTimeout(seriesCardTimeout);
                 if (finished) {
@@ -904,6 +923,7 @@ export function ExpeditionView({
                 if (countdown >= 1 && countdown <= 3 && countdown !== lastCountdownSecond) {
                     lastCountdownSecond = countdown;
                     audio.cue('countdown');
+                    if (touchesSeries()) voice.say(['uno', 'dos', 'tres'][countdown - 1], { rate: 1.2 });
                 }
                 for (const checkpoint of mission.checkpoints || []) {
                     if (progress < checkpoint.progress || reachedCheckpoints.has(checkpoint.id)) continue;
@@ -913,6 +933,7 @@ export function ExpeditionView({
                     audio.cue('checkpoint');
                 }
                 updateDuel(tick.blockElapsedTime);
+                speakMoments(tick);
             },
         });
         await controller.start({
@@ -970,7 +991,11 @@ export function ExpeditionView({
                         pausedByConnection = true;
                         connectionPausePromise = controller.pause()
                             .catch((error) => logActiveSessionError('connection.pause.error', error))
-                            .finally(() => { connectionPausePromise = null; syncPauseUI(); });
+                            .finally(() => {
+                                connectionPausePromise = null;
+                                syncPauseUI();
+                                if (!viewClosed && connectionLost) voice.say('Rodillo desconectado. Sesión en pausa.');
+                            });
                     }
                     syncPauseUI();
                     return;
@@ -994,6 +1019,7 @@ export function ExpeditionView({
                             .catch((error) => logActiveSessionError('connection.resume.error', error))
                             .finally(syncPauseUI);
                         showStagePrompt('Rodillo reconectado · seguimos');
+                        voice.say('Rodillo reconectado. Seguimos.');
                     } else {
                         showStagePrompt('Rodillo reconectado · pulsa Reanudar');
                     }
@@ -1004,6 +1030,61 @@ export function ExpeditionView({
                 ingest({ ...nextState.liveData, heartRate: heartRateFresh ? nextState.liveData.heartRate : 0 });
             });
         }
+    }
+
+    /** Si el bloque en curso o el siguiente es una serie: solo ahí se cuenta en voz alta. */
+    function touchesSeries() {
+        const index = lastBlock?.index ?? 0;
+        return planSeries().some((item) => item.blockIndex === index || item.blockIndex === index + 1);
+    }
+
+    /** Al cambiar de bloque: cómo ha quedado la serie y qué toca ahora. */
+    function announceBlock(block, finished) {
+        const isSeries = planSeries().some((item) => item.blockIndex === (block.index ?? 0));
+        if (finished) {
+            voice.say(seriesEndPhrase({
+                record: finished.outcome?.record,
+                gap: finished.gap ?? earlyResult?.gap,
+                nextIsSeries: isSeries,
+                restSeconds: block.duration,
+            }));
+        } else if (isSeries) {
+            voice.say('¡Vamos!');
+        }
+    }
+
+    /** Avisos a su hora: la serie que viene, la mitad y el último minuto. */
+    function speakMoments({ blockElapsedTime: elapsed, blockRemainingTime: remaining }) {
+        if (!voice.enabled || !lastBlock) return;
+        const index = lastBlock.index ?? 0;
+        if (remaining <= 15 && remaining > 4 && elapsed > 2 && !spoken.has('next')) {
+            spoken.add('next');
+            const next = planSeries().find((item) => item.blockIndex === index + 1);
+            if (next) {
+                const intensity = (controller?.getAssistState?.().intensity || 100) / 100;
+                voice.say(nextSeriesPhrase({
+                    number: next.number,
+                    total: next.total,
+                    seconds: next.duration,
+                    watts: Math.round(next.watts * intensity),
+                    rivalDate: rivals.get(next.blockIndex)?.date,
+                    short: remaining < 11,
+                }));
+            }
+        }
+        const moment = seriesMoment(elapsed, remaining);
+        if (!moment || spoken.has(moment)) {
+            // Se espera un poco: si la mitad de la serie cae justo ahí, va todo en una frase.
+            if (earlyResult && elapsed > earlyResult.at + 2 && remaining > 7) {
+                voice.say(duelResultPhrase(earlyResult.gap));
+                earlyResult = null;
+            }
+            return;
+        }
+        spoken.add(moment);
+        if (!planSeries().some((item) => item.blockIndex === index)) return;
+        voice.say([moment === 'half' ? 'Mitad de la serie.' : 'Último minuto.', earlyResult ? duelResultPhrase(earlyResult.gap) : duelPhrase(duel?.gap)].filter(Boolean).join(' '));
+        earlyResult = null;
     }
 
     /** Series del entrenamiento original: saltar o alargar un bloque no cambia su número. */
@@ -1098,7 +1179,9 @@ export function ExpeditionView({
             return;
         }
         if (elapsed >= duel.limit) {
+            const before = duels.length;
             endDuel();
+            if (duels.length > before) earlyResult = { gap: duels.at(-1), at: elapsed };
             return;
         }
         if (starting) duel.startPower = lastPower;
@@ -1133,12 +1216,16 @@ export function ExpeditionView({
 
     /** Cierra la vuelta en curso, su duelo y su marca. Devuelve { lap, outcome } si era una serie; si no, null. */
     function closeSeries() {
+        const before = duels.length;
+        const duelled = duel?.index;
         endDuel();
         const lap = lapTracker.close();
         const isSeries = lap?.seconds >= 25 && planSeries().some((item) => item.blockIndex === lap.index);
         const outcome = isSeries ? judgeSeries(lap) : null;
         cutShort = false;
-        return isSeries ? { lap, outcome } : null;
+        // Solo el duelo que acaba ahora: el de una serie más larga que la del rival se resolvió a mitad.
+        const gap = isSeries && duelled === lap.index && duels.length > before ? duels.at(-1) : null;
+        return isSeries ? { lap, outcome, gap } : null;
     }
 
     /** Compara la serie recién hecha con la del rival y con tus marcas. */
@@ -1295,6 +1382,8 @@ export function ExpeditionView({
         const result = session.gameResult || {};
         const { gainedXp, progress } = await recordMissionProgress(session);
         audio.cue(session.status === 'completed' ? 'finish' : 'lost');
+        if (session.status === 'completed') voice.say('Entrenamiento completado. ¡Buen trabajo!');
+        else voice.stop();
         onProgress?.(progress);
         const completed = session.status === 'completed';
         const scored = (session.activeDuration || session.duration || 0) >= 180;
@@ -1344,6 +1433,18 @@ export function ExpeditionView({
         soundButton.textContent = `SONIDO · ${enabled ? 'Sí' : 'No'}`;
         ambient.setEnabled(enabled);
         ambient.start();
+    });
+
+    voiceButton.addEventListener('click', () => {
+        const next = !voice.enabled;
+        if (next && !voice.available) {
+            showStagePrompt('Este navegador no tiene voz en español');
+            return;
+        }
+        voice.setEnabled(next);
+        saveSoundPrefs({ voice: next });
+        voiceButton.textContent = `VOZ · ${next ? 'Sí' : 'No'}`;
+        voice.say('Voz activada.');
     });
 
     hudButton.addEventListener('click', () => {
@@ -1551,6 +1652,7 @@ export function ExpeditionView({
         bottomObserver?.disconnect();
         wakeLock.release();
         audio.destroy();
+        voice.stop();
     };
     return container;
 }

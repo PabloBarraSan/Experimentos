@@ -52,10 +52,11 @@ const DEFAULT_SETTINGS = {
         bikeColor: 'blue',
     },
     
-    // Sonido ambiente (ride y expedición): activado y volumen general 0..1
+    // Sonido ambiente (ride y expedición): activado y volumen general 0..1. voice: voz de la expedición (null = como los avisos)
     sound: {
         enabled: true,
         volume: 0.7,
+        voice: null,
     },
     
     // HUD del ride: modo 'essential' | 'full' (null = automático según el tamaño de pantalla)
@@ -144,7 +145,7 @@ export function saveRideHudPrefs(prefs) {
 }
 
 /**
- * Preferencias de sonido ambiente ({ enabled, volume }), validadas
+ * Preferencias de sonido ambiente y de voz ({ enabled, volume, voice }), validadas
  */
 export function getSoundPrefs() {
     const saved = loadSettings().sound || {};
@@ -152,6 +153,7 @@ export function getSoundPrefs() {
     return {
         enabled: saved.enabled !== false,
         volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 0.7,
+        voice: typeof saved.voice === 'boolean' ? saved.voice : null,
     };
 }
 

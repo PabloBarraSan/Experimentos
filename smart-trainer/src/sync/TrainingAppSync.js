@@ -22,6 +22,7 @@ import {
     compactForUpload,
     MAX_UPLOAD_BYTES,
 } from '../storage/sessions.js';
+import { hasOnlyDemoData } from '../game/RivalService.js';
 import { sessionFromRemote } from './remote-session.js';
 import { logAppEvent } from '../diagnostics/SessionDebugLogger.js';
 import { loadSettings, updateSettings } from '../storage/settings.js';
@@ -318,7 +319,7 @@ export async function fetchTodayPlan() {
 
 /** Reenvía una sesión concreta (best-effort), p. ej. tras publicarla en Strava para enlazar ambas copias. */
 export async function pushSession(session) {
-    if (!isSyncConnected() || !navigator.onLine || !session?.clientSessionId) return false;
+    if (!isSyncConnected() || !navigator.onLine || !session?.clientSessionId || hasOnlyDemoData(session)) return false;
     try {
         await postSession(getSyncConfig(), session);
         await markSessionSynced(session.id).catch(() => {});
@@ -393,6 +394,7 @@ export async function queuePendingSessions() {
     const deleted = getDeletedIds();
     const pending = (await getAllSessions()).filter((session) => SYNCABLE_STATUSES.has(session.status)
         && session.clientSessionId
+        && !hasOnlyDemoData(session)
         && !isSessionSynced(session)
         && !deleted.has(session.clientSessionId));
     for (const session of pending) await queueSessionUpload(session);
@@ -405,6 +407,7 @@ export async function countPendingSessions() {
     const deleted = getDeletedIds();
     const finished = (await getAllSessions()).filter((session) => SYNCABLE_STATUSES.has(session.status)
         && session.clientSessionId
+        && !hasOnlyDemoData(session)
         && !isSessionSynced(session)
         && !deleted.has(session.clientSessionId)).length;
     return finished + (await getOrphanDraft() ? 1 : 0);

@@ -6,7 +6,8 @@
  * - Rodadura: rumor grave proporcional a la velocidad (más áspero en tierra).
  * - Rueda libre: el «tic-tic» de los trinquetes al dejar de pedalear, al ritmo de la rueda.
  * - Transmisión: zumbido suave de la cadena mientras se pedalea.
- * - Entorno: pájaros de vez en cuando y público que el juego sube en las subidas o en meta.
+ * - Entorno: según el paisaje (pájaros, viento de alta montaña, chicharras, cencerros lejanos).
+ * - Público: murmullo, palmas y cencerros que el juego sube en las subidas, en los récords o en meta.
  *
  * El navegador solo deja arrancar audio tras un gesto del usuario: start() debe llamarse desde un clic
  * (o tras uno). update() se llama cada frame con el estado del ciclista.
@@ -19,7 +20,18 @@ const SCHEDULE_AHEAD = 0.12; // s de audio programado por adelantado
 const SMOOTH = 0.15; // s de suavizado de los cambios de volumen
 
 // Volúmenes máximos de cada capa (antes del volumen general).
-const LEVELS = { wind: 0.5, rolling: 0.35, freewheel: 0.22, chain: 0.06, birds: 0.08, crowd: 0.35 };
+const LEVELS = { wind: 0.5, rolling: 0.35, freewheel: 0.22, chain: 0.06, birds: 0.08, crowd: 0.35, claps: 0.5, bells: 0.05, cicadas: 0.035 };
+const DUCKED = 0.35; // parte del volumen que queda mientras habla la voz
+
+// Por paisaje (clave de LANDSCAPES): viento que se oye aun parado, pájaros (0 = ninguno), chicharras y cencerros lejanos.
+const PLACES = {
+    default: { wind: 0, birds: 1 },
+    mist: { wind: 0.02, birds: 0.6 },
+    north: { wind: 0.12, birds: 0 },
+    autumn: { wind: 0.05, birds: 0.7 },
+    alpine: { wind: 0.08, birds: 0.25, bells: true },
+    olive: { wind: 0, birds: 0.4, cicadas: 1 },
+};
 
 function noiseBuffer(context, seconds, brown = false) {
     const length = Math.floor(context.sampleRate * seconds);
@@ -55,6 +67,11 @@ export function createAmbientAudio() {
     let enabled = true;
     let nextClick = 0;
     let nextBird = 0;
+    let nextClap = 0;
+    let nextBell = 0;
+    let ducked = false;
+    let place = PLACES.default;
+    const masterLevel = () => (enabled ? volume * (ducked ? DUCKED : 1) : 0);
     const state = { speed: 0, cadence: 0, surface: 'asphalt', crowd: 0 };
 
     function loop(buffer, destination) {
@@ -76,7 +93,7 @@ export function createAmbientAudio() {
     function build() {
         context = new AudioCtor();
         master = context.createGain();
-        master.gain.value = enabled ? volume : 0;
+        master.gain.value = masterLevel();
         master.connect(context.destination);
         const white = noiseBuffer(context, 2);
         const brown = noiseBuffer(context, 2, true);
@@ -135,8 +152,34 @@ export function createAmbientAudio() {
         freewheelFilter.frequency.value = 2500;
         freewheelFilter.connect(freewheel);
 
+        // Palmas: los mismos golpes cortos de la rueda libre, más graves y repartidos al azar.
+        const claps = gainNode(LEVELS.claps);
+        const clapFilter = context.createBiquadFilter();
+        clapFilter.type = 'bandpass';
+        clapFilter.frequency.value = 1300;
+        clapFilter.Q.value = 0.9;
+        clapFilter.connect(claps);
+
+        // Chicharras: ruido muy agudo que vibra unas 18 veces por segundo.
+        const cicadas = gainNode();
+        const cicadaFilter = context.createBiquadFilter();
+        cicadaFilter.type = 'bandpass';
+        cicadaFilter.frequency.value = 5200;
+        cicadaFilter.Q.value = 6;
+        const buzz = context.createGain();
+        buzz.gain.value = 0.5;
+        const buzzer = context.createOscillator();
+        buzzer.frequency.value = 18;
+        const buzzDepth = context.createGain();
+        buzzDepth.gain.value = 0.5;
+        buzzer.connect(buzzDepth).connect(buzz.gain);
+        buzzer.start();
+        cicadaFilter.connect(buzz).connect(cicadas);
+        loop(white, cicadaFilter);
+
+        const bells = gainNode(LEVELS.bells);
         const birds = gainNode(LEVELS.birds);
-        nodes = { wind, windFilter, rolling, gravel, chain, chainFilter, crowd, freewheel: freewheelFilter, birds, click: clickBuffer(context) };
+        nodes = { claps: clapFilter, cicadas, bells, wind, windFilter, rolling, gravel, chain, chainFilter, crowd, freewheel: freewheelFilter, birds, click: clickBuffer(context) };
     }
 
     function ramp(param, value) {
@@ -162,9 +205,51 @@ export function createAmbientAudio() {
         }
     }
 
+    // Palmas del público: más seguidas cuanto más cerca.
+    function scheduleClaps(crowd) {
+        if (crowd < 0.2) {
+            nextClap = context.currentTime;
+            return;
+        }
+        if (nextClap < context.currentTime) nextClap = context.currentTime;
+        while (nextClap < context.currentTime + SCHEDULE_AHEAD) {
+            const source = context.createBufferSource();
+            const level = context.createGain();
+            source.buffer = nodes.click;
+            source.playbackRate.value = 0.25 + Math.random() * 0.2;
+            level.gain.value = crowd * (0.3 + Math.random() * 0.7);
+            source.connect(level).connect(nodes.claps);
+            source.start(nextClap);
+            nextClap += (0.4 + Math.random() * 1.2) / (6 + crowd * 24);
+        }
+    }
+
+    // Cencerro: el público los agita en tandas; en la alta montaña suena alguno suelto a lo lejos.
+    function scheduleBells(crowd) {
+        const cheering = crowd >= 0.35;
+        if ((!cheering && !place.bells) || context.currentTime < nextBell) return;
+        const strokes = cheering ? 5 : 2;
+        const pitch = 0.85 + Math.random() * 0.35;
+        for (let i = 0; i < strokes; i += 1) {
+            const at = context.currentTime + 0.02 + i * (0.17 + Math.random() * 0.03);
+            for (const frequency of [587, 845]) {
+                const oscillator = context.createOscillator();
+                const envelope = context.createGain();
+                oscillator.type = 'triangle';
+                oscillator.frequency.value = frequency * pitch;
+                envelope.gain.setValueAtTime(cheering ? crowd : 0.3, at);
+                envelope.gain.exponentialRampToValueAtTime(0.001, at + 0.22);
+                oscillator.connect(envelope).connect(nodes.bells);
+                oscillator.start(at);
+                oscillator.stop(at + 0.24);
+            }
+        }
+        nextBell = context.currentTime + (cheering ? 1.4 + Math.random() * 1.6 : 6 + Math.random() * 10);
+    }
+
     // Pájaro: dos o tres trinos cortos (barridos de seno) a intervalos aleatorios.
     function scheduleBirds() {
-        if (context.currentTime < nextBird) return;
+        if (!place.birds || context.currentTime < nextBird) return;
         const start = context.currentTime + 0.05;
         const notes = 2 + Math.floor(Math.random() * 3);
         const base = 2600 + Math.random() * 1800;
@@ -182,7 +267,7 @@ export function createAmbientAudio() {
             oscillator.start(at);
             oscillator.stop(at + 0.1);
         }
-        nextBird = context.currentTime + 3 + Math.random() * 9;
+        nextBird = context.currentTime + (3 + Math.random() * 9) / place.birds;
     }
 
     return {
@@ -204,25 +289,40 @@ export function createAmbientAudio() {
             const kmh = speed * 3.6;
             const moving = Math.min(1, kmh / 8);
             const coasting = (state.cadence || 0) <= 0 && kmh > 3;
-            ramp(nodes.wind.gain, LEVELS.wind * Math.min(1, (kmh / 55) ** 2));
+            ramp(nodes.wind.gain, Math.max(place.wind, LEVELS.wind * Math.min(1, (kmh / 55) ** 2)));
             ramp(nodes.windFilter.frequency, 250 + kmh * 28);
             ramp(nodes.rolling.gain, LEVELS.rolling * moving * Math.min(1, 0.35 + kmh / 50));
             ramp(nodes.gravel.gain, state.surface === 'gravel' ? 0.12 * moving : 0);
             ramp(nodes.chain.gain, coasting || kmh < 2 ? 0 : LEVELS.chain * Math.min(1, (state.cadence || 0) / 90));
             ramp(nodes.chainFilter.frequency, 1200 + (state.cadence || 0) * 8);
-            ramp(nodes.crowd.gain, LEVELS.crowd * Math.max(0, Math.min(1, state.crowd || 0)));
+            const crowd = Math.max(0, Math.min(1, state.crowd || 0));
+            ramp(nodes.crowd.gain, LEVELS.crowd * crowd);
+            ramp(nodes.cicadas.gain, LEVELS.cicadas * (place.cicadas || 0));
+            scheduleClaps(crowd);
+            scheduleBells(crowd);
             scheduleFreewheel(coasting);
             scheduleBirds();
         },
 
         setVolume(value) {
             volume = Math.max(0, Math.min(1, value));
-            if (master) ramp(master.gain, enabled ? volume : 0);
+            if (master) ramp(master.gain, masterLevel());
         },
 
         setEnabled(value) {
             enabled = Boolean(value);
-            if (master) ramp(master.gain, enabled ? volume : 0);
+            if (master) ramp(master.gain, masterLevel());
+        },
+
+        /** Paisaje que se oye: clave de LANDSCAPES. */
+        setPlace(id) {
+            place = PLACES[id] || PLACES.default;
+        },
+
+        /** Baja el ambiente mientras habla la voz. */
+        duck(value) {
+            ducked = Boolean(value);
+            if (context) ramp(master.gain, masterLevel());
         },
 
         /** Silencia y libera el contexto de audio (al salir de la vista). */
@@ -230,6 +330,7 @@ export function createAmbientAudio() {
             if (!context) return;
             context.close().catch(() => {});
             context = null;
+            master = null;
             nodes = null;
         },
     };

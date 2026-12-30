@@ -7,6 +7,7 @@
 import '../views/result.css';
 import { button, createElement, div } from '../utils/dom.js';
 import { saveSessionFeedback } from '../storage/sessions.js';
+import { hasOnlyDemoData } from '../game/RivalService.js';
 import { isSyncConnected, pushSession, waitForSessionUpload } from '../sync/TrainingAppSync.js';
 
 const LIMITERS = [
@@ -32,7 +33,7 @@ function choiceGroup(className, options, onSelect) {
 
 /** Línea que confirma la subida automática: sin ella no se sabe si la sesión ya está en training-app. */
 function createUploadStatus(session) {
-    if (!isSyncConnected()) return null;
+    if (!isSyncConnected() || hasOnlyDemoData(session)) return null;
     const line = createElement('p', { text: 'Subiendo a training-app…', attrs: { class: 'rs-status', 'aria-live': 'polite' } });
     waitForSessionUpload(session).then((syncedAt) => {
         if (!syncedAt) {

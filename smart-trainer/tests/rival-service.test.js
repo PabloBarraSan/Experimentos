@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    compareSeries, drawnGap, isDemoSession, pickRival, pulseCounts, pulseUntil, rivalPoint, rivalPower, seriesRecord, summarizeSeries, summarizeSession,
+    compareSeries, drawnGap, hasOnlyDemoData, isDemoSession, pickRival, pulseCounts, pulseUntil, rivalPoint, rivalPower, seriesRecord, summarizeSeries, summarizeSession,
 } from '../src/game/RivalService.js';
 import { createTelemetryPipeline } from '../src/telemetry/TelemetryPipeline.js';
 import { stepSpeed } from '../src/ride/RidePhysics.js';
@@ -38,6 +38,8 @@ describe('resumen de una sesión', () => {
         expect(summarizeSession({ ...done, demo: true })).toBeNull();
         expect(isDemoSession({ dataPoints: [{ cadence: 88, heartRate: 135 }, { cadence: 88, heartRate: 135 }] })).toBe(true);
         expect(summarizeSession({ ...done, dataPoints: [{ power: 200 }] })).toBeNull();
+        // Continuar en demo una sesión real no debe impedir que se suba lo pedaleado.
+        expect(hasOnlyDemoData({ ...done, demo: true })).toBe(false);
         expect(summarizeSeries(undefined, 225)).toEqual([]);
     });
 });

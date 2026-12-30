@@ -11,7 +11,8 @@ Hecho: seis paisajes ligados al entreno y pórticos por serie; HUD nuevo con mod
 2. **Mundo con vida.** Pueblos, puentes, túneles, lagos y público en las cimas.
 3. **Pelotón creíble.** Bicis y ropa distintas, movimiento de grupo e ir a rueda.
 4. **Cámaras.** Planos distintos en los descansos, las cimas y la meta.
-5. **Sonido.** Voz que avisa de la serie («tres, dos, uno»), sonido por terreno y ánimos del público.
+5. **Sonido.** Hecho (`src/game/VoiceCoach.js`, `src/ride/AmbientAudio.js`): voz del navegador que avisa de la serie, cuenta
+   «tres, dos, uno» y dice cómo va el duelo; ambiente por paisaje y público con palmas y cencerros. Todo sintetizado.
 6. **Mandos Zwift Play en la expedición.** Intensidad, saltar bloque y pausa sin soltar el manillar.
 7. **Progreso.** Medallas, rachas, semana a semana y ropa o bicis que se desbloquean.
 8. **Ciclista.** Ponerse de pie en las rampas, beber en el descanso, gestos al acabar y tu ropa y tu bici.

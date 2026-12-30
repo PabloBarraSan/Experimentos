@@ -24,7 +24,11 @@ const mean = (values) => (values.length ? values.reduce((sum, value) => sum + va
 
 /** El modo demo inventa los datos: 88 rpm y 135 lpm clavados. */
 export function isDemoSession(session) {
-    if (session?.demo) return true;
+    return Boolean(session?.demo) || hasOnlyDemoData(session);
+}
+
+/** Todas las muestras son inventadas. Una sesión real continuada en modo demo no cuenta: conserva lo pedaleado. */
+export function hasOnlyDemoData(session) {
     const points = session?.dataPoints || [];
     return points.length > 0 && points.every((point) => point.cadence === 88 && point.heartRate === 135);
 }

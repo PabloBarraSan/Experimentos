@@ -54,6 +54,19 @@ describe('training-app sync', () => {
     expect(getSyncConfig().baseUrl).toBe('http://localhost:4000');
   });
 
+  it('una sesión hecha entera en modo demo no se sube', async () => {
+    localStorage.setItem('smartTrainer_trainingApp', JSON.stringify({ baseUrl: 'http://x', token: 't' }));
+    const fetchMock = vi.fn().mockResolvedValue(json(200));
+    vi.stubGlobal('fetch', fetchMock);
+    const session = createSession({ workoutId: 'demo', workoutName: 'Demo' });
+    session.dataPoints = [{ timestamp: 1, power: 200, cadence: 88, heartRate: 135 }];
+    const before = (await getSyncJobs()).length;
+    await finishSession(session, { duration: 200 }, 'completed');
+    expect((await getSyncJobs()).length).toBe(before);
+    expect(await pushSession(session)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('vacía la cola al enviar y conserva el trabajo si el servidor falla', async () => {
     localStorage.setItem('smartTrainer_trainingApp', JSON.stringify({ baseUrl: 'http://x', token: 't' }));
     const session = createSession({ workoutId: 'vo2', workoutName: 'VO2' });

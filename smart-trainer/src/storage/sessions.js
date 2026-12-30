@@ -1,4 +1,5 @@
 import { logAppEvent } from '../diagnostics/SessionDebugLogger.js';
+import { hasOnlyDemoData } from '../game/RivalService.js';
 import { calculateSessionMetrics } from '../utils/calculations.js';
 
 /**
@@ -788,6 +789,7 @@ export function sessionUploadJobId(clientSessionId) {
 /** Encola el envío de una sesión terminada (solo guarda la referencia: se envía la versión más reciente). */
 export async function queueSessionUpload(session) {
     if (!session?.clientSessionId || !['completed', 'abandoned'].includes(session.status)) return null;
+    if (hasOnlyDemoData(session)) return null; // el modo demo no va al diario
     const job = await enqueueSyncJob(
         'complete_session',
         { clientSessionId: session.clientSessionId, sessionId: session.id ?? null },
