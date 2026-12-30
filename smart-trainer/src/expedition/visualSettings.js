@@ -7,6 +7,7 @@ export const DEFAULT_VISUAL_SETTINGS = {
     quality: 'auto',
     reducedMotion: false,
     rivals: true,
+    duel: true, // correr cada serie contra una sesión tuya anterior
 };
 
 export function loadVisualSettings() {

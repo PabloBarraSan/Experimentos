@@ -1,4 +1,4 @@
-import { colors, typography } from '../utils/theme.js';
+import { colors } from '../utils/theme.js';
 import { createElement, div } from '../utils/dom.js';
 import { BLOCK_TYPES, expandBlocks } from '../workouts/model.js';
 import { TARGET_MARGIN } from './hudFocus.js';
@@ -195,31 +195,39 @@ export function createRacePanel() {
     };
 }
 
-// Tabla de vueltas para la pantalla de resultados.
-export function createLapTable(laps) {
-    const rows = laps.filter((lap) => lap.work);
-    if (!rows.length) return null;
-    return div({
-        styles: { display: 'grid', gap: '6px', width: '100%', marginBottom: '16px' },
-        children: [
-            createElement('div', { text: 'VUELTAS', styles: { fontSize: '11px', letterSpacing: '1.5px', fontWeight: 800, color: 'rgba(255,255,255,.55)' } }),
-            ...rows.map((lap) => div({
-                styles: {
-                    display: 'grid', gridTemplateColumns: '1fr auto auto auto', gap: '12px', alignItems: 'center',
-                    padding: '8px 12px', borderRadius: '10px', background: 'rgba(255,255,255,.05)', fontSize: '13px',
-                },
-                children: [
-                    createElement('strong', { text: lap.label }),
-                    createElement('span', { text: `${lap.avgPower} W`, styles: { fontFamily: typography.fontMono } }),
-                    createElement('span', {
-                        text: lap.percent != null ? `${lap.percent}%` : '--',
-                        styles: { color: lap.percent != null && Math.abs(lap.percent - 100) <= 5 ? '#63e0b5' : '#ffd379', fontWeight: 700 },
-                    }),
-                    createElement('span', { text: lap.zonePercent != null ? `${lap.zonePercent}% zona` : '', styles: { color: 'rgba(255,255,255,.55)', fontSize: '12px' } }),
-                ],
-            })),
-        ],
-    });
+/**
+ * Tu rival eres tú: antes de la serie, contra qué día corres; durante la serie, los metros que os lleváis; después, quién
+ * ganó.
+ */
+export function createDuelPanel() {
+    const title = createElement('span', { className: 'hud-duel__title' });
+    const value = createElement('strong', { className: 'hud-num hud-duel__value' });
+    const detail = createElement('span', { className: 'hud-duel__detail' });
+    const element = div({ className: 'hud-panel hud-duel', attrs: { hidden: '' }, children: [title, value, detail] });
+    const show = (texts, tone = '') => {
+        [title, value, detail].forEach((node, index) => { if (node.textContent !== texts[index]) node.textContent = texts[index]; });
+        element.dataset.tone = tone;
+        element.hidden = false;
+    };
+    const tone = (gap) => (gap >= 1 ? 'ahead' : gap <= -1 ? 'behind' : '');
+    return {
+        element,
+        get visible() { return !element.hidden; },
+        showNext(date, detailText) { show(['Próximo rival', `Tú, ${date}`, detailText]); },
+        showGap(date, gap, detailText) {
+            const metres = Math.round(gap);
+            show([`Tú, ${date}`, metres ? `${metres > 0 ? '+' : '−'}${Math.abs(metres)} m` : 'Igualados', detailText], tone(gap));
+        },
+        showOutcome(gap, date) {
+            show([`Tú, ${date}`, duelOutcome(gap), `Por ${Math.abs(Math.round(gap))} m`], tone(gap));
+        },
+        hide() { element.hidden = true; },
+    };
+}
+
+/** Resultado de un duelo por los metros de diferencia: menos de uno es empate. */
+export function duelOutcome(gap) {
+    return gap >= 1 ? 'Ganas' : gap <= -1 ? 'Pierdes' : 'Empate';
 }
 
 /**

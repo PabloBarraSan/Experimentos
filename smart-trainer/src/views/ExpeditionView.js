@@ -4,21 +4,24 @@ import { SessionController, SESSION_STATE } from '../session/SessionController.j
 import { recordMissionProgress } from '../game/ProgressionService.js';
 import { WakeLockManager } from '../session/WakeLockManager.js';
 import { installSessionDebugHooks, logActiveSessionError } from '../diagnostics/SessionDebugLogger.js';
-import { clearActiveSession, closeOrphanDraft } from '../storage/sessions.js';
+import { clearActiveSession, closeOrphanDraft, mapSessions } from '../storage/sessions.js';
 import { getCoachingState, getHeartRateZone } from '../game/CoachingEngine.js';
 import { AudioCueService } from '../game/AudioCueService.js';
-import { getPersonalGhost, interpolateGhost } from '../game/GhostService.js';
+import {
+    compareSeries, pickRival, rivalPower, seriesRecord, shortDate, summarizeSeries, summarizeSession, traceAt,
+} from '../game/RivalService.js';
 import { createWorkoutControls } from './workoutControls.js';
 import './expedition-hud.css';
 import { createSessionResult } from '../components/SessionResult.js';
 import { createFitnessTestResultPanel } from '../components/FitnessTestResultPanel.js';
-import { LapTracker, createClimbProfile, createMiniMap, createRacePanel, createWorkoutStrip } from './expeditionHud.js';
+import { LapTracker, createClimbProfile, createDuelPanel, createMiniMap, createRacePanel, createWorkoutStrip } from './expeditionHud.js';
 import { blockTitle, createFocusPanel, createSeriesCard } from './hudFocus.js';
 import { createAmbientAudio } from '../ride/AmbientAudio.js';
 import { getSoundPrefs, saveSoundPrefs } from '../storage/settings.js';
 import { expandBlocks, getTargetAtTime, BLOCK_TYPES } from '../workouts/model.js';
 import { loadVisualSettings, saveVisualSettings } from '../expedition/visualSettings.js';
 import { LANDSCAPES, landscapeFor, workoutSeries } from '../expedition/landscapes.js';
+import { formatDuration } from '../expedition/seriesGate.js';
 import { summarizeIntensity } from '../session/intensitySummary.js';
 import { createSessionFeedbackPanel } from '../components/SessionFeedbackPanel.js';
 
@@ -189,7 +192,7 @@ export function ExpeditionView({
     });
     hud.appendChild(bottom);
 
-    // Detalle del modo «Completo»: consejo, media del bloque, cadencia, Flow y fantasma.
+    // Detalle del modo «Completo»: consejo, media del bloque, cadencia y Flow.
     const coach = createElement('strong', {
         text: 'Adapta el ritmo',
         className: 'hud-coach',
@@ -198,10 +201,9 @@ export function ExpeditionView({
     const lapAverage = createElement('span');
     const actualCadence = createElement('span');
     const combo = createElement('span', { text: 'FLOW 0%', styles: { color: colors.primary } });
-    const ghostDelta = createElement('span', { styles: { color: '#8ed9ff' } });
     const coachRow = div({
         className: 'hud-detail',
-        children: [coach, div({ className: 'hud-detail__row', children: [lapAverage, actualCadence, combo, ghostDelta] })],
+        children: [coach, div({ className: 'hud-detail__row', children: [lapAverage, actualCadence, combo] })],
     });
 
     // Perfil del entrenamiento, vueltas/series y clasificación del pelotón.
@@ -209,11 +211,12 @@ export function ExpeditionView({
     const lapTracker = new LapTracker();
     const racePanel = createRacePanel();
     racePanel.setEnabled(visualSettings.rivals !== false);
+    const duelPanel = createDuelPanel();
     const miniMap = createMiniMap();
     const climbProfile = createClimbProfile();
     workoutStrip.element.append(coachRow);
     bottom.append(workoutStrip.element);
-    hud.append(racePanel.element, miniMap.element, climbProfile.element);
+    hud.append(duelPanel.element, racePanel.element, miniMap.element, climbProfile.element);
     const applyHudExtras = () => {
         // Esencial: solo el panel principal y el entrenamiento. Clasificación, mapa, puerto y detalle, en «Completo».
         const extras = visualSettings.hud === 'full' ? 'full' : 'hidden';
@@ -222,7 +225,7 @@ export function ExpeditionView({
         climbProfile.setMode(extras);
         coachRow.style.display = extras === 'full' ? '' : 'none';
         const opacity = visualSettings.hud === 'hidden' ? '0' : '1';
-        for (const element of [focusPanel.element, seriesCard.element, modeLabel, workoutStrip.element]) {
+        for (const element of [focusPanel.element, seriesCard.element, duelPanel.element, modeLabel, workoutStrip.element]) {
             element.style.opacity = opacity;
             element.setAttribute('aria-hidden', String(opacity === '0'));
         }
@@ -594,7 +597,16 @@ export function ExpeditionView({
     let decisionTimeout = null;
     let decisionInterval = null;
     let activeDecision = null;
-    let ghostSession = null;
+    // Tu rival eres tú: resumen de tus sesiones anteriores, la elegida para hoy y el duelo de la serie en curso.
+    const historyReady = mapSessions(summarizeSession).catch(() => []);
+    let history = [];
+    let rival = null;
+    let duel = null; // { past, index, limit }
+    let lastHeartRate = null;
+    let celebrateUntil = 0;
+    const duels = []; // metros de diferencia al acabar cada duelo
+    const ownSeries = []; // series ya hechas hoy: también cuentan como marca a batir
+    const lapOutcomes = new Map(); // índice de bloque -> { text, record }
     let latestTick = null;
     // La ruta sigue al entrenamiento en directo (bloques saltados o alargados, intensidad) una vez colocada al empezar.
     let routeSynced = false;
@@ -628,8 +640,10 @@ export function ExpeditionView({
         // Si no queda hueco al lado del panel (móvil, ventana estrecha), bajan la etiqueta del modo y la clasificación.
         const tight = focusRect.left / scale < 110;
         modeLabel.style.top = tight ? `${below}px` : '18px';
-        racePanel.element.style.left = `${margin}px`;
-        racePanel.element.style.top = `${tight ? below + 32 : below}px`;
+        const leftTop = tight ? below + 32 : below;
+        duelPanel.element.style.left = racePanel.element.style.left = `${margin}px`;
+        duelPanel.element.style.top = `${leftTop}px`;
+        racePanel.element.style.top = `${duelPanel.visible ? leftTop + duelPanel.element.offsetHeight + 10 : leftTop}px`;
         // El resultado de la serie va al lado del panel principal; si no cabe, debajo.
         const card = seriesCard.element;
         card.style.top = `${focusPanel.element.offsetTop}px`;
@@ -694,6 +708,7 @@ export function ExpeditionView({
             toLine < 120 ? 1 - toLine / 120 : 0,
             toSummit < 150 ? 0.8 * (1 - toSummit / 150) : 0,
             remaining < 60 ? 0.6 : 0,
+            now < celebrateUntil ? 1 : 0,
         );
         ambient.update({
             speed: running ? renderer?.getPlayerSpeed?.() || 0 : 0,
@@ -763,9 +778,7 @@ export function ExpeditionView({
         renderer?.setQuality?.(visualSettings.quality);
         briefing.style.display = 'none';
         audio.unlock();
-        ghostSession = await getPersonalGhost(mission).catch(() => null);
-        ghostDelta.textContent = ghostSession ? 'GHOST · MEJOR MARCA' : '';
-        renderer?.update({ ghostVisible: Boolean(ghostSession), raceEnabled: visualSettings.rivals !== false });
+        renderer?.update({ raceEnabled: visualSettings.rivals !== false });
         racePanel.setEnabled(visualSettings.rivals !== false);
         pauseButton.disabled = false;
         finishButton.disabled = false;
@@ -841,15 +854,17 @@ export function ExpeditionView({
                     renderer?.syncWorkout?.({ blocks, elapsed: blockStart });
                 }
                 const finishedLap = lapTracker.start(block, block.index ?? 0);
+                endDuel();
                 clearTimeout(seriesCardTimeout);
                 const wasSeries = planSeries().some((item) => item.blockIndex === finishedLap?.index);
                 if (wasSeries && finishedLap.seconds >= 25) {
-                    seriesCard.show(blockTitle(finishedLap, finishedLap.index, planSeries()), finishedLap);
+                    seriesCard.show(blockTitle(finishedLap, finishedLap.index, planSeries()), finishedLap, judgeSeries(finishedLap));
                     // En el descanso se queda hasta la serie siguiente; si se enlaza con otro esfuerzo, solo un momento.
                     if (block.type !== BLOCK_TYPES.REST) seriesCardTimeout = setTimeout(hideSeriesCard, 8000);
                 } else {
                     seriesCard.hide();
                 }
+                startDuel(block);
                 applyResponsiveLayout();
                 syncFocusBlock();
                 workoutStrip.setBlock(block, block.index ?? 0);
@@ -888,17 +903,7 @@ export function ExpeditionView({
                     showStagePrompt(reached?.boost ? 'CHECKPOINT · IMPULSO FLOW' : 'CHECKPOINT ALCANZADO');
                     audio.cue('checkpoint');
                 }
-                if (ghostSession) {
-                    const ghostPoint = interpolateGhost(ghostSession.gameResult.ghostTrace, tick.totalElapsedTime);
-                    const ownFlow = lastFlow;
-                    const difference = ownFlow - (ghostPoint?.flow || 0);
-                    ghostDelta.textContent = `GHOST ${difference >= 0 ? '+' : ''}${Math.round(difference * 100)} FLOW`;
-                    renderer?.update({
-                        ghostVisible: true,
-                        ghostRouteProgress: ghostPoint?.progress ?? progress,
-                        ghostProgress: Math.max(0, Math.min(1, ghostPoint?.flow ?? 0.5)),
-                    });
-                }
+                updateDuel(tick.blockElapsedTime);
             },
         });
         await controller.start({
@@ -916,6 +921,15 @@ export function ExpeditionView({
             elapsed: resume ? recoveredElapsed : startAtSeconds,
         });
         routeSynced = true;
+        historyReady.then((sessions) => {
+            if (viewClosed) return;
+            history = sessions.filter((session) => session.id !== controller.session?.id);
+            // El modo visual compatible (sin 3D) no mide distancias: ahí no hay duelo.
+            rival = visualSettings.duel === false || !renderer?.getDuelGap ? null : pickRival(planSeries(), history);
+            // Si el entrenamiento empieza por una serie, el duelo arranca en cuanto hay rival.
+            if (lastBlock && !duel) startDuel(lastBlock);
+            applyResponsiveLayout();
+        });
         await wakeLock.acquire();
 
         if (isDemo) {
@@ -1009,6 +1023,80 @@ export function ExpeditionView({
         });
     }
 
+    /** Empieza el duelo si el bloque es una serie con rival; si no, enseña quién espera en la siguiente. */
+    function startDuel(block) {
+        const index = block.index ?? 0;
+        const past = rival?.series.get(index);
+        if (past) {
+            // El rival solo corre lo que duró su serie: si la de hoy es más larga, el duelo acaba antes.
+            duel = { past, index, limit: Math.min(past.seconds, block.duration) };
+            updateDuel(latestTick?.currentBlockIndex === index ? latestTick.blockElapsedTime : 0);
+        } else if (!duels.length) {
+            showNextRival(index);
+        }
+    }
+
+    function showNextRival(index) {
+        const next = planSeries().find((item) => item.blockIndex > index && rival?.series.has(item.blockIndex));
+        if (!next) return;
+        const past = rival.series.get(next.blockIndex);
+        duelPanel.showNext(shortDate(rival.date), `${Math.round(past.watts)} W · ${formatDuration(past.seconds)}`);
+    }
+
+    function updateDuel(elapsed) {
+        if (!duel) return;
+        if (elapsed >= duel.limit) {
+            endDuel();
+            return;
+        }
+        const point = traceAt(duel.past.trace, elapsed);
+        renderer?.update({ duelPower: rivalPower(point, lastHeartRate) });
+        const beats = lastHeartRate && point.heartRate ? Math.round(lastHeartRate - point.heartRate) : null;
+        duel.gap = renderer.getDuelGap() ?? 0;
+        duel.elapsed = elapsed;
+        duelPanel.showGap(shortDate(rival.date), duel.gap, beats === null
+            ? `Iba a ${Math.round(point.power)} W`
+            : beats === 0 ? 'Mismo pulso' : `Llevas ${Math.abs(beats)} lpm ${beats > 0 ? 'más' : 'menos'}`);
+    }
+
+    function endDuel() {
+        if (!duel) return;
+        const { gap, elapsed, limit } = duel;
+        duel = null;
+        renderer?.update({ duelPower: null });
+        // Una serie saltada no la gana nadie.
+        if (elapsed >= limit * 0.9) {
+            duels.push(gap);
+            duelPanel.showOutcome(gap, shortDate(rival.date));
+        } else {
+            duelPanel.hide();
+        }
+    }
+
+    /** Compara la serie recién hecha con la del rival y con tus marcas. */
+    function judgeSeries(lap) {
+        const current = summarizeSeries(controller?.session?.dataPoints, planFtp).findLast((item) => item.blockIndex === lap.index);
+        const planned = planSeries().find((item) => item.blockIndex === lap.index);
+        if (!current || current.seconds < planned.duration * 0.95) return null;
+        // La tarjeta y el resumen enseñan la misma media con la que se compara (sin el filtro de los números en vivo).
+        lap.avgPower = Math.round(current.watts);
+        if (lap.avgTarget) lap.percent = Math.round((lap.avgPower / lap.avgTarget) * 100);
+        const record = isDemo ? null : seriesRecord(current, [...history.flatMap((session) => session.series), ...ownSeries]);
+        ownSeries.push(current);
+        const past = rival?.series.get(lap.index);
+        if (!record && !past) return null;
+        const text = record === 'power' ? `Tu mejor serie de ${formatDuration(planned.duration)}`
+            : record === 'pulse' ? `Tu pulso más bajo a ${Math.round(current.watts)} W`
+                : compareSeries(current, past);
+        const outcome = { text, record };
+        lapOutcomes.set(lap.index, outcome);
+        if (record) {
+            celebrateUntil = performance.now() + 7000;
+            audio.cue('record');
+        }
+        return outcome;
+    }
+
     function hideSeriesCard() {
         seriesCard.hide();
         applyResponsiveLayout();
@@ -1029,11 +1117,12 @@ export function ExpeditionView({
         // La zona de potencia tiñe el filo del panel principal.
         const zone = powerZone(power, state.settings.ftp);
         container.style.setProperty('--zone', zone.color);
+        lastHeartRate = hrReconnecting || frame.quality.heartRate === 'stale' ? null : hr || null;
         focusPanel.update({
             power,
             zone: Number(state.settings.ftp) > 0 ? zone.label : '',
             // Una lectura vieja (pulsómetro cortado) no se enseña como si fuera de ahora.
-            heartRate: hrReconnecting || frame.quality.heartRate === 'stale' ? null : hr || null,
+            heartRate: lastHeartRate,
             heartNote: hrReconnecting || frame.quality.heartRate === 'stale' ? 'Reconectando…' : 'Sin pulso',
         });
         if (flow.sampled !== false) {
@@ -1062,7 +1151,6 @@ export function ExpeditionView({
             cadence,
             speed: frame.display.speed || 0,
             targetPower: currentTarget?.power || 0,
-            ghostProgress: Math.max(0.1, Math.min(0.95, 0.62 + (lastFlow - 0.75) * 0.5)),
             paused: false,
         });
     }
@@ -1150,7 +1238,8 @@ export function ExpeditionView({
             progress,
             gainedXp,
             peloton: race ? `${race.rank}º de ${race.total}` : null,
-            laps: lapTracker.laps,
+            duels: duels.length ? `${duels.filter((gap) => gap >= 1).length} de ${duels.length}` : null,
+            laps: lapTracker.laps.map((lap) => ({ ...lap, outcome: lapOutcomes.get(lap.index) })),
             // Solo tiene sentido valorar una sesión que puntúa; las muy cortas se descartan.
             feedback: scored ? createSessionFeedbackPanel(session) : null,
             // Si la sesión era un test (FTP / CP), el resultado con el botón para aplicarlo.

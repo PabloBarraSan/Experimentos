@@ -17,7 +17,6 @@ export function createExpeditionRenderer(canvas) {
         power: 0,
         targetPower: 0,
         blockType: 'steady',
-        ghostProgress: 0.72,
         paused: true,
     };
 
@@ -128,8 +127,6 @@ export function createExpeditionRenderer(canvas) {
             context.fillRect(x, y, 2 + state.flow * 2, 2 + state.flow * 2);
         }
 
-        const ghostY = horizon + (height - horizon) * (0.28 + (1 - state.ghostProgress) * 0.18);
-        drawRider(width / 2 + 24, ghostY, 0.62, '#9bd7ff', 0.5);
         drawRider(width / 2, height * 0.80, 1.08, theme.accent, state.flow);
 
         if (state.paused) {

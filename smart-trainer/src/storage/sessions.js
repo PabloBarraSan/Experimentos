@@ -210,6 +210,29 @@ export async function getAllSessions() {
 }
 
 /**
+ * Recorre las sesiones una a una (más recientes primero) y devuelve lo que `pick` saque de cada una, sin los null.
+ * Así no hay que tener en memoria las muestras de todo el historial a la vez.
+ */
+export async function mapSessions(pick) {
+    await initDB();
+    return new Promise((resolve, reject) => {
+        const request = db.transaction([SESSIONS_STORE], 'readonly').objectStore(SESSIONS_STORE).index('date').openCursor(null, 'prev');
+        const picked = [];
+        request.onsuccess = (event) => {
+            const cursor = event.target.result;
+            if (!cursor) {
+                resolve(picked);
+                return;
+            }
+            const item = pick(normalizeSession(cursor.value));
+            if (item != null) picked.push(item);
+            cursor.continue();
+        };
+        request.onerror = () => reject(request.error);
+    });
+}
+
+/**
  * Obtener sesiones recientes (últimas N)
  */
 export async function getRecentSessions(limit = 10) {
@@ -597,6 +620,7 @@ export const MAX_UPLOAD_BYTES = 900_000;
 export function compactForUpload(session, maxBytes = MAX_UPLOAD_BYTES) {
     const rest = { ...withIntegratedDistance(session) };
     delete rest.trainerCommands;
+    delete rest.demo; // marca local
     const flat = (rest.dataPoints || []).map((sample) => {
         const point = { ...sample };
         delete point.display;

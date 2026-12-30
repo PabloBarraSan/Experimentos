@@ -26,6 +26,7 @@ export class AudioCueService {
             checkpoint: [740, 0.14],
             lost: [260, 0.10],
             finish: [990, 0.22],
+            record: [1320, 0.45],
         };
         const [frequency, duration] = profiles[type] || profiles.block;
         const oscillator = this.context.createOscillator();

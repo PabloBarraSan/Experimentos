@@ -51,6 +51,8 @@
 .rs-lap b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .rs-lap b.is-on { color: var(--ice); }
 .rs-lap b.is-off { color: var(--amber); }
+.rs-lap small { grid-column: 1 / -1; margin-top: -8px; color: var(--mist); font-size: 13px; }
+.rs-lap small.is-record { color: var(--amber); font-weight: 600; }
 
 /* Valoración */
 .rs-feedback h2 { margin-bottom: 4px; }

@@ -154,6 +154,7 @@ export function PrepareView(state) {
             configField('Datos en pantalla', [['essential', 'Esenciales'], ['full', 'Completos'], ['hidden', 'Inmersivo']], settings.hud, (v) => setSetting('hud', v)),
             configField('Calidad gráfica', [['auto', 'Automática'], ['low', 'Baja'], ['medium', 'Equilibrada'], ['high', 'Alta']], settings.quality, (v) => setSetting('quality', v)),
             configField('Pelotón', [['on', 'Con rivales'], ['off', 'En solitario']], settings.rivals === false ? 'off' : 'on', (v) => setSetting('rivals', v !== 'off')),
+            configField('Tu rival', [['on', 'Tú, otro día'], ['off', 'Sin rival']], settings.duel === false ? 'off' : 'on', (v) => setSetting('duel', v !== 'off')),
         ],
     });
 

@@ -189,16 +189,21 @@ export function createFocusPanel() {
 export function createSeriesCard() {
     const title = createElement('span', { className: 'hud-focus__label' });
     const value = createElement('strong', { className: 'hud-series__value' });
+    const versus = createElement('span', { className: 'hud-series__versus' });
     const detail = createElement('span', { className: 'hud-focus__foot' });
     const element = div({
         className: 'hud-panel hud-series',
         attrs: { role: 'status', hidden: '' },
-        children: [title, value, detail],
+        children: [title, value, versus, detail],
     });
     return {
         element,
-        show(name, lap) {
-            title.textContent = `${name} · media`;
+        /** `outcome`: { text, record } con la comparación con otro día. */
+        show(name, lap, outcome = null) {
+            title.textContent = outcome?.record ? '¡Récord!' : `${name} · media`;
+            element.classList.toggle('is-record', Boolean(outcome?.record));
+            versus.textContent = outcome?.text || '';
+            versus.hidden = !outcome?.text;
             value.textContent = `${lap.avgPower} W`;
             detail.textContent = lap.zonePercent == null ? '' : `${lap.zonePercent} % en rango`;
             element.hidden = false;

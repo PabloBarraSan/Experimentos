@@ -80,6 +80,7 @@ const MOTE_OPACITY = 0.3;
 const RIVAL_DETAIL_DISTANCE = 15;
 // Los que pasan pegados a la cámara se abren hasta el borde del asfalto: por dentro taparían media pantalla.
 const RIVAL_WIDE_LANE = 2.65;
+const DUEL_LANE = 1.25; // m: el rival de la serie rueda al lado, sin meterse dentro de ti
 // Con el pórtico así de cerca (m) los carteles se esconden: se cruzarían con su pancarta.
 const LABEL_GATE_DISTANCE = 60;
 const SMALL_PART_RADIUS = 0.13; // m, sin la escala del ciclista
@@ -135,15 +136,15 @@ class ExpeditionRenderer3D {
             speed: 0,
             targetPower: 0,
             blockType: 'steady',
-            ghostProgress: 0.72,
-            ghostRouteProgress: null,
-            ghostVisible: false,
+            duelPower: null, // vatios del rival (tú, otro día) mientras dura una serie; null = no hay duelo
             progress: 0,
             paused: true,
             raceEnabled: true,
         };
         this.wetness = 0;
         this.referencePower = 0;
+        this.duel = null;
+        this.duelRoom = 0;
         this.raceStatus = { rank: 1, total: 1, entries: [] };
         this.visualDistance = 0;
         this.cameraLookTarget = new THREE.Vector3(0, 1, 0);
@@ -747,6 +748,43 @@ class ExpeditionRenderer3D {
         cyclist.bank = (cyclist.bank || 0) + (placement.bank - (cyclist.bank || 0)) * follow;
     }
 
+    /**
+     * El rival de la serie (tú, otro día): sale a tu altura y rueda con sus vatios sobre la misma carretera y con la
+     * misma física, así que la distancia entre los dos es la diferencia real de la serie.
+     */
+    updateDuel(delta, active) {
+        const { duelPower } = this.state;
+        const running = Number.isFinite(duelPower);
+        this.ghost.group.visible = running;
+        if (!running) {
+            this.duel = null;
+            return;
+        }
+        this.duel ||= { distance: this.visualDistance, speed: this.playerSpeed };
+        const { duel } = this;
+        if (active) {
+            duel.speed = stepSpeed(duel.speed, {
+                power: Math.max(0, duelPower),
+                grade: this.gradeAt(duel.distance),
+                mass: this.riderMass,
+                cda: this.riderCda * (1 - 0.12 * (this.state.flow || 0)),
+                dt: delta,
+            });
+            duel.distance += delta * duel.speed;
+            this.ghost.crankAngle += delta * 85 * Math.PI * 2 / 60;
+        }
+        this.ghost.wheelAngle = (this.ghost.wheelAngle || 0) + (active ? wheelStep(delta, duel.speed) : 0);
+        this.placeCyclist(this.ghost, duel.distance, DUEL_LANE, duel.speed, delta);
+        this.ghost.effort = duelPower / this.ftp;
+        updateRiderStance(this.ghost, { grade: this.gradeAt(duel.distance), cadence: 85, power: duelPower, effort: this.ghost.effort, dt: delta });
+        animateCyclist(this.ghost, this.ghost.crankAngle, duel.speed, 0.5, active, this.ghost.wheelAngle);
+    }
+
+    /** Metros que le sacas al rival de la serie (negativo si va delante); null si no hay duelo. */
+    getDuelGap() {
+        return this.duel ? this.visualDistance - this.duel.distance : null;
+    }
+
     updateRivals(delta, playerSpeed, active) {
         const enabled = this.state.raceEnabled !== false;
         const target = Number(this.state.targetPower) || 0;
@@ -755,6 +793,7 @@ class ExpeditionRenderer3D {
         const reference = target > 0 ? target : Math.max(120, this.referencePower);
         const blockType = this.state.blockType;
         const surge = blockType === 'interval' || blockType === 'ramp';
+        this.duelRoom += ((this.duel ? 1.1 : 0) - this.duelRoom) * Math.min(1, delta * 1.5);
         const entries = [{ name: 'Tú', gap: 0, isPlayer: true, color: 0x63e0b5 }];
 
         for (const rival of this.rivals) {
@@ -798,7 +837,9 @@ class ExpeditionRenderer3D {
             // Metros que el rival lleva por delante de la cámara: a menos de 5 va abierto del todo.
             const ahead = rival.gap + CAMERA_PRESETS[this.cameraMode].distance;
             const wide = ahead < 0 ? 1 : 1 - THREE.MathUtils.smoothstep(ahead, 5, 11);
-            const lane = THREE.MathUtils.lerp(config.lane, Math.sign(config.lane) * RIVAL_WIDE_LANE, wide);
+            // Durante un duelo, los de la derecha se abren un metro: ese carril es del rival de la serie.
+            const ownLane = config.lane > 0 ? Math.min(RIVAL_WIDE_LANE, config.lane + this.duelRoom) : config.lane;
+            const lane = THREE.MathUtils.lerp(ownLane, Math.sign(config.lane) * RIVAL_WIDE_LANE, wide);
             this.placeCyclist(cyclist, rival.distance, lane, speed, delta);
             const cameraDistance = this.camera.position.distanceTo(cyclist.group.position);
             const detailed = cameraDistance < RIVAL_DETAIL_DISTANCE + (rival.detailed ? 2 : 0);
@@ -875,7 +916,7 @@ class ExpeditionRenderer3D {
             length,
             player: along(this.visualDistance),
             rivals: enabled ? this.rivals.map(({ distance, config }) => ({ t: along(distance), color: config.color })) : [],
-            ghost: this.ghost?.group.visible && Number.isFinite(this.ghostDistance) ? along(this.ghostDistance) : null,
+            ghost: this.duel ? along(this.duel.distance) : null,
         };
     }
 
@@ -1088,17 +1129,7 @@ class ExpeditionRenderer3D {
         this.player.wheelAngle = (this.player.wheelAngle || 0) + wheelStep(delta, visualSpeed);
         animateCyclist(this.player, this.player.crankAngle, visualSpeed, this.state.flow, active, this.player.wheelAngle);
 
-        this.ghost.group.visible = Boolean(this.state.ghostVisible);
-        const ghostLead = 12 + (1 - this.state.ghostProgress) * 26;
-        // El fantasma va donde el plan prevé estar en su instante de la sesión (su progreso es fracción del tiempo).
-        this.ghostDistance = Number.isFinite(this.state.ghostRouteProgress)
-            ? distanceAtTime(this.plan, THREE.MathUtils.clamp(this.state.ghostRouteProgress, 0, 1) * this.plan.duration)
-            : this.visualDistance + ghostLead;
-        this.placeCyclist(this.ghost, this.ghostDistance, 0, visualSpeed, delta);
-        this.ghost.crankAngle += delta * Math.max(4.8, crankSpeed * 0.96);
-        this.ghost.wheelAngle = (this.ghost.wheelAngle || 0) + wheelStep(delta, visualSpeed);
-        animateCyclist(this.ghost, this.ghost.crankAngle, visualSpeed, 0.5, active, this.ghost.wheelAngle);
-
+        this.updateDuel(delta, active);
         this.updateRivals(delta, visualSpeed, active);
         this.updateWeather(delta);
         this.updateCamera(delta, playerPosition, tangent, visualSpeed);

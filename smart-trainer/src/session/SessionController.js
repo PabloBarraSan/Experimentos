@@ -268,6 +268,8 @@ export class SessionController {
             ftp: this.ftp,
         });
         this.session.experienceMode = experienceMode;
+        // Sin rodillo los datos son inventados: no cuentan como marca ni como rival.
+        if (!this.trainer.manager) this.session.demo = true;
         this.session.missionId = mission?.id || workout.missionId || workout.id;
         this.session.missionVersion = mission?.version || workout.missionVersion || 1;
         this.session.scoreAlgorithmVersion = 2;

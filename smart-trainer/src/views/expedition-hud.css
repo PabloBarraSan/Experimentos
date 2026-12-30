@@ -238,6 +238,32 @@
 .exp-hud .hud-series__value { font-size: 64px; }
 .exp-hud .hud-series :is(.hud-focus__label, .hud-focus__foot) { font-size: 20px; }
 
+.exp-hud .hud-series__versus { font-size: 21px; font-weight: 700; line-height: 1.2; color: #8ed9ff; }
+.exp-hud .hud-series__versus[hidden] { display: none; }
+.exp-hud .hud-series.is-record { --hud-accent: #ffd36b; box-shadow: 0 0 0 2px #ffd36b, 0 0 34px rgba(255, 211, 107, 0.45); }
+.exp-hud .hud-series.is-record :is(.hud-focus__label, .hud-series__value, .hud-series__versus) { color: #ffd36b; }
+
+/* Tu rival eres tú. */
+.exp-hud .hud-duel {
+    --hud-accent: #8ed9ff;
+    position: absolute;
+    display: grid;
+    gap: 9px;
+    min-width: 176px;
+    padding: 14px 16px;
+    animation: none;
+    background: rgba(12, 26, 36, 0.88);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.exp-hud .hud-duel[hidden] { display: none; }
+.exp-hud .hud-duel :is(.hud-duel__title, .hud-duel__detail) { font-size: 17px; font-weight: 600; }
+.exp-hud .hud-duel__title { color: #8ed9ff; }
+.exp-hud .hud-duel__value { font-size: 38px; }
+.exp-hud .hud-duel[data-tone='ahead'] .hud-duel__value { color: #63e0b5; }
+.exp-hud .hud-duel[data-tone='behind'] .hud-duel__value { color: #ffd379; }
+
 /* Corazón que late al ritmo real del pulso (la duración la pone el código). */
 .exp-hud .hud-heart {
     display: inline-block;
@@ -407,6 +433,10 @@
     .exp-hud .hud-series__value { font-size: 40px; }
     .exp-hud .hud-series :is(.hud-focus__label, .hud-focus__foot) { font-size: 13px; }
     .exp-hud .hud-strip { height: 36px; }
+    .exp-hud .hud-duel { min-width: 0; padding: 9px 11px; gap: 5px; }
+    .exp-hud .hud-duel :is(.hud-duel__title, .hud-duel__detail) { font-size: 12px; }
+    .exp-hud .hud-duel__value { font-size: 25px; }
+    .exp-hud .hud-series__versus { font-size: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

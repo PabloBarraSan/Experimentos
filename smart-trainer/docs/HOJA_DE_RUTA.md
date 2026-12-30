@@ -3,10 +3,11 @@
 Objetivo: acercarla a Zwift y similares, pensando en quien entrena solo con las series de su plan. Pablo ha dicho que sí a los puntos 1-4
 (30-dic-2026) y a hacerlo todo; los puntos 5-9 son propuestas del mismo día. Cada fase se publica aparte, con su sí.
 
-Hecho: seis paisajes ligados al entreno y pórticos por serie; HUD nuevo con modo serie y modo descanso.
+Hecho: seis paisajes ligados al entreno y pórticos por serie; HUD nuevo con modo serie y modo descanso; ciclista sentado de verdad.
 
-1. **Tu rival eres tú.** Correr contra tu última sesión parecida, récord por serie y celebración al superarlo. Hoy el fantasma
-   (`src/game/GhostService.js`) solo vale para la misma misión y compara Flow, no potencia.
+1. **Tu rival eres tú.** Hecho (`src/game/RivalService.js`): cada serie se corre contra la de tu sesión anterior más parecida y
+   se avisa de los récords. Con ERG los vatios salen siempre clavados, así que el duelo cuenta también el pulso. Queda la
+   comparación completa al acabar (punto 9).
 2. **Mundo con vida.** Pueblos, puentes, túneles, lagos y público en las cimas.
 3. **Pelotón creíble.** Bicis y ropa distintas, movimiento de grupo e ir a rueda.
 4. **Cámaras.** Planos distintos en los descansos, las cimas y la meta.

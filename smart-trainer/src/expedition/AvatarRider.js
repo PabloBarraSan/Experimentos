@@ -328,7 +328,7 @@ function getShared() {
         metalness: 0,
         transparent: true,
         opacity: GHOST_OPACITY,
-        depthWrite: false,
+        depthWrite: true, // si no, se verían las piernas a través del cuerpo
     });
     ghostMaterial.userData.shared = true;
 

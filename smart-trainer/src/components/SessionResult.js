@@ -73,7 +73,11 @@ function lapsPanel(laps) {
                 createElement('em', { text: `${lap.avgPower} W` }),
                 createElement('b', { text: lap.percent != null ? `${lap.percent} %` : '—', attrs: { class: onTarget ? 'is-on' : 'is-off' } }),
                 createElement('em', { text: lap.zonePercent != null ? `${lap.zonePercent} % en zona` : '' }),
-            ] });
+                lap.outcome ? createElement('small', {
+                    text: `${lap.outcome.record ? '¡Récord! ' : ''}${lap.outcome.text}`,
+                    attrs: { class: lap.outcome.record ? 'is-record' : '' },
+                }) : null,
+            ].filter(Boolean) });
         }),
     }));
 }
@@ -110,15 +114,17 @@ function coachingTip(adherence) {
  * @param {Object} data.progress Progreso ya actualizado
  * @param {number} data.gainedXp
  * @param {string|null} data.peloton Texto como «2º de 5», si hubo pelotón
- * @param {Array} data.laps
+ * @param {string|null} data.duels Texto como «2 de 3»: series ganadas a tu rival (tú, otro día)
+ * @param {Array} data.laps Cada una puede llevar `outcome` ({ text, record }): la comparación con otro día
  * @param {HTMLElement|null} data.feedback Panel de valoración
  * @param {Function} data.onHistory
  */
-export function createSessionResult({ completed, scored, result, intensity, progress, gainedXp, peloton, laps, feedback, testResult, onHistory }) {
+export function createSessionResult({ completed, scored, result, intensity, progress, gainedXp, peloton, duels, laps, feedback, testResult, onHistory }) {
     const adherence = result.adherence || 0;
     const stats = [];
     if (gainedXp > 0) stats.push(progressStat(`+${gainedXp}`, 'XP ganados', { gain: true }));
     stats.push(progressStat(String(progress.level), 'Nivel'));
+    if (duels) stats.push(progressStat(duels, 'Duelos ganados'));
     if (peloton) stats.push(progressStat(peloton, 'Pelotón'));
     stats.push(progressStat(`${Math.round(progress.weekly.activeMinutes)}/${progress.weekly.goalMinutes}`, 'Min esta semana'));
 
