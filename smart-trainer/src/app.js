@@ -19,9 +19,6 @@ import { WorkoutsView } from './views/WorkoutsView.js';
 import { ExpeditionView } from './views/ExpeditionView.js';
 import { TrainerDiagnosticsView } from './views/TrainerDiagnosticsView.js';
 import { ResistanceProbeView } from './views/ResistanceProbeView.js';
-import { CyclistViewerView } from './views/CyclistViewerView.js';
-import { preloadRiderAvatar } from './expedition/AvatarRider.js';
-import { preloadBikeModel } from './expedition/BikeModel.js';
 import { calculateKilojoules, calculateCalories } from './utils/calculations.js';
 import { initRouter, navigate, setRouteChangeHandler, getCurrentView } from './router.js';
 import { getActiveSession, getProgress, saveProgress } from './storage/sessions.js';
@@ -414,7 +411,15 @@ function renderCurrentView() {
 
         case 'cyclist': {
             cleanupFullscreenViews();
-            container.appendChild(CyclistViewerView({ onBack: () => navigateTo('home') }));
+            // Con three.js dentro: se descarga al entrar, no al arrancar la app.
+            const viewerWrapper = div({ styles: { flex: '1', minHeight: 0 } });
+            container.appendChild(viewerWrapper);
+            import('./views/CyclistViewerView.js').then(({ CyclistViewerView }) => {
+                if (!viewerWrapper.isConnected) return;
+                const viewer = CyclistViewerView({ onBack: () => navigateTo('home') });
+                viewerWrapper.replaceWith(viewer);
+                currentViewElement = viewer; // renderApp llama a su cleanup al salir
+            }).catch((error) => console.error('No se pudo cargar el visor del ciclista:', error));
             break;
         }
 
@@ -536,7 +541,10 @@ function renderApp() {
         backgroundColor: colors.background,
     };
     
+    const requestedView = AppState.currentView;
     const viewContainer = renderCurrentView();
+    // La vista ha redirigido (expedición sin entreno, al recargar) y la nueva ya está pintada: no taparla con el hueco vacío.
+    if (AppState.currentView !== requestedView) return;
     currentViewElement = viewContainer.querySelector('[data-view]') || viewContainer.firstElementChild;
     
     const app = div({
@@ -577,12 +585,18 @@ function startAutoReconnect(targets) {
     });
 }
 
+/** El ciclista y three.js se descargan con la pantalla ya pintada, para que la expedición los tenga listos. */
+function preloadCyclistWhenIdle() {
+    const preload = () => Promise.all([import('./expedition/AvatarRider.js'), import('./expedition/BikeModel.js')])
+        .then(([rider, bike]) => { rider.preloadRiderAvatar(); bike.preloadBikeModel(); })
+        .catch((error) => console.warn('No se pudo precargar el ciclista:', error));
+    if (window.requestIdleCallback) window.requestIdleCallback(preload, { timeout: 3000 });
+    else setTimeout(preload, 500);
+}
+
 async function init() {
     consumeConnectLink();
     startBackgroundSync();
-    // El avatar del ciclista se descarga en segundo plano para que la expedición lo tenga listo.
-    preloadRiderAvatar();
-    preloadBikeModel();
     AppState.progress = migrateProgress(await getProgress().catch(() => null) || {});
     await saveProgress(AppState.progress).catch(() => null);
     AppState.recoveredSession = await getActiveSession().catch(() => null);
@@ -714,6 +728,7 @@ async function init() {
     ]);
     
     renderApp();
+    preloadCyclistWhenIdle();
     subscribe(() => {});
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState !== 'visible') return;

@@ -725,6 +725,7 @@ export function ExpeditionView({
     });
     const wakeLock = new WakeLockManager();
 
+    let viewClosed = false;
     const rendererReady = initializeRenderer();
     const applyResponsiveLayout = () => {
         // La escala va primero: todas las medidas de abajo se leen ya con el HUD a su tamaño final.
@@ -818,7 +819,17 @@ export function ExpeditionView({
 
     async function initializeRenderer() {
         try {
-            const { createExpeditionRenderer3D } = await import('../expedition/ExpeditionRenderer3D.js');
+            const [{ createExpeditionRenderer3D }, { preloadRiderAvatar }, { preloadBikeModel }] = await Promise.all([
+                import('../expedition/ExpeditionRenderer3D.js'),
+                import('../expedition/AvatarRider.js'),
+                import('../expedition/BikeModel.js'),
+            ]);
+            // El ciclista se monta al crear la escena y no se cambia después: se le da un margen para llegar.
+            await Promise.race([
+                Promise.all([preloadRiderAvatar(), preloadBikeModel()]),
+                new Promise((resolve) => setTimeout(resolve, 3000)),
+            ]);
+            if (viewClosed) return null; // Se ha salido mientras cargaba: nadie destruiría la escena.
             renderer = createExpeditionRenderer3D(canvas, {
                 cameraMode: visualSettings.camera,
                 quality: visualSettings.quality,
@@ -1456,6 +1467,7 @@ export function ExpeditionView({
     }
 
     container.cleanup = () => {
+        viewClosed = true;
         document.removeEventListener('keydown', handleKeydown);
         container.removeEventListener('pointermove', revealChrome);
         container.removeEventListener('pointerdown', revealChrome);
