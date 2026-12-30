@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { seeded } from './scene/noise.js';
-import { createSky, SUN_DIRECTION } from './scene/sky.js';
+import { seeded, smoothstep, valueNoise } from './scene/noise.js';
+import { createSky } from './scene/sky.js';
 import { createProfileRibbon, createAsphaltTextures, createGravelTexture, ASPHALT_WIDTH } from './scene/road.js';
 import { createStartGate, createSummitBeacon, createFence, createCabin, createRoadPosts } from './scene/props.js';
 import { createPostProcessing } from './scene/post.js';
@@ -13,6 +13,7 @@ import { buildRouteCurve } from '../ride/RouteCurve.js';
 import { RideTerrain } from '../ride/scenery/RideTerrain.js';
 import { RideDecor } from '../ride/scenery/RideDecor.js';
 import { expandBlocks, BLOCK_TYPES } from '../workouts/model.js';
+import { LANDSCAPES, hashString, workoutSeries } from './landscapes.js';
 import { planWorkoutTerrain, extendPlan, elevationAt, gradeAt, distanceAtTime, headingAt } from './workoutTerrain.js';
 
 const BIKE_MASS = 8; // kg
@@ -31,13 +32,6 @@ const TAIL_EXTENSION = 1500;   // m que se añaden cada vez
 // Plan por defecto si la expedición no trae entrenamiento: rodaje de 30 min.
 const DEFAULT_BLOCKS = [{ type: BLOCK_TYPES.STEADY, duration: 1800, targetType: 'power_ftp', targetValue: 65, targetValueEnd: null, repeat: 1 }];
 
-// Decorado por mundo (formato landscape del modo ruta): especies de árbol y densidad.
-const DECOR_LANDSCAPES = {
-    aurora: { objects: ['tree'], objectDensity: 0.62 },
-    mist: { objects: ['pine_tree'], objectDensity: 0.72 },
-    north: { objects: ['pine_tree'], objectDensity: 0.5 },
-};
-
 const CAMERA_PRESETS = {
     close: { distance: 5.9, height: 2.6, lookHeight: 1.15, lookAhead: 5.2, fov: 46 },
     standard: { distance: 8.0, height: 3.1, lookHeight: 1.05, lookAhead: 7.2, fov: 47 },
@@ -47,24 +41,18 @@ const CAMERA_PRESETS = {
 const QUALITY_PRESETS = {
     low: { pixelRatio: 1, shadows: false, shadowMap: 0, shadowExtent: 0, post: false, particles: 40, rivals: 2, precipitation: 600 },
     // Sombras solo cerca del ciclista (sin árboles ni hierba) y sin postproceso: ~3x más fluido en GPUs integradas.
-    medium: { pixelRatio: 1, shadows: true, shadowMap: 1024, shadowExtent: 16, post: false, particles: 80, rivals: 4, precipitation: 1400 },
+    medium: { pixelRatio: 1, shadows: true, shadowMap: 1536, shadowExtent: 24, post: false, particles: 80, rivals: 4, precipitation: 1400 },
     high: { pixelRatio: 1.25, shadows: true, shadowMap: 2048, shadowExtent: 28, post: true, particles: 140, rivals: 5, precipitation: 2600 },
 };
 
-const WORLD_STYLES = {
-    aurora: { ground: 0x6f8a4c, shoulder: 0xa89a7a, sky: 0x5a94cc, fog: 0xb4cbd8, tree: 0x2d5a3a, fogDensity: 0.0025, clouds: 0.5 },
-    mist: { ground: 0x5f7a55, shoulder: 0x8d8871, sky: 0x7d9aa6, fog: 0xb9c8c6, tree: 0x24493e, fogDensity: 0.0068, clouds: 0.36 },
-    north: { ground: 0x718067, shoulder: 0x9d9788, sky: 0x5f88b8, fog: 0xc0cfd8, tree: 0x34524f, fogDensity: 0.0027, clouds: 0.46 },
-};
-
-// Cada bloque de entrenamiento tiñe la atmósfera (hora del día / ánimo).
+// Cada bloque de entrenamiento tiñe la atmósfera sobre los colores del paisaje (`tint`: cuánto).
 const BLOCK_PALETTES = {
-    warmup: { accent: 0xffbf69, fog: 0xe3cdaa, sky: 0x6296cd, sun: 0xffd9a6 },
-    cooldown: { accent: 0x89d8ff, fog: 0xcaa9bb, sky: 0x40609c, sun: 0xffb38a },
-    rest: { accent: 0x72e6c1, fog: 0xc6e2d8, sky: 0x5aa6c6, sun: 0xffe6c2 },
-    interval: { accent: 0xff6b45, fog: 0xe6a681, sky: 0x6a6299, sun: 0xffa866 },
-    ramp: { accent: 0xff9c4a, fog: 0xdcb28f, sky: 0x5673a2, sun: 0xffc484 },
-    steady: { accent: 0x63e0b5, fog: 0xb6cddb, sky: 0x4f8fd0, sun: 0xffddb0 },
+    warmup: { accent: 0xffbf69, fog: 0xf0dcc0, sky: 0x6ba0d6, sun: 0xffe2b8, tint: 0.35 },
+    cooldown: { accent: 0x89d8ff, fog: 0xf3c9ae, sky: 0x5a78b4, sun: 0xffc090, tint: 0.6 },
+    rest: { accent: 0x72e6c1, fog: 0xcfe8e2, sky: 0x55a8d4, sun: 0xfff0d6, tint: 0.35 },
+    interval: { accent: 0xff6b45, fog: 0xf2cfa4, sky: 0x4f7cc0, sun: 0xffd092, tint: 0.45 },
+    ramp: { accent: 0xff9c4a, fog: 0xecd2b0, sky: 0x5a8ac6, sun: 0xffdca8, tint: 0.35 },
+    steady: { accent: 0x63e0b5, fog: 0xc4d9e6, sky: 0x4a8fd6, sun: 0xfff0d4, tint: 0.2 },
 };
 
 // Pelotón: la fuerza es la fracción de la potencia objetivo que empujan. Los ritmos
@@ -86,6 +74,10 @@ const WEATHER = {
 
 // El ciclista se modela en metros reales y se amplía para leerse bien desde la cámara.
 const RIDER_SCALE = 1.4;
+const MOTE_OPACITY = 0.3;
+// Rivales: a partir de estos metros de cámara se ocultan las piezas pequeñas (radios, cambio, gafas).
+const RIVAL_DETAIL_DISTANCE = 22;
+const SMALL_PART_RADIUS = 0.13; // m, sin la escala del ciclista
 const ROAD_SURFACE_Y = ROAD_LIFT + ROAD_CROWN;
 const _placement = createPlacement();
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -115,7 +107,7 @@ class ExpeditionRenderer3D {
         this.powerScale = 1;
         const blocks = expandBlocks(workout?.blocks || []);
         this.workoutBlocks = blocks.length ? blocks : DEFAULT_BLOCKS;
-        this.routeSeed = hashString(`${mission?.id || workout?.id || ''}|${mission?.world || 'aurora'}`);
+        this.routeSeed = hashString(`${mission?.id || workout?.id || ''}|${mission?.world || 'aurora'}|${workout?.id || ''}`);
         this.plan = this.planRoute();
         this.playerSpeed = 0;
         this.onQualityAdapt = onQualityAdapt;
@@ -127,7 +119,8 @@ class ExpeditionRenderer3D {
         this.quality = resolveQuality(quality);
         this.reducedMotion = reducedMotion;
         this.mission = mission || { world: 'aurora' };
-        this.worldStyle = WORLD_STYLES[this.mission.world] || WORLD_STYLES.aurora;
+        this.worldStyle = LANDSCAPES[this.mission.world] || LANDSCAPES.aurora;
+        this.sunDirection = new THREE.Vector3(...this.worldStyle.sun.direction).normalize();
         this.state = {
             flow: 0,
             power: 0,
@@ -205,23 +198,28 @@ class ExpeditionRenderer3D {
         this.scene.fog = new THREE.FogExp2(0xffffff, style.fogDensity);
         this.scene.fog.color = this.horizonColor;
 
-        this.skyDome = createSky({ zenith: this.zenithColor, horizon: this.horizonColor });
+        this.skyDome = createSky({
+            zenith: this.zenithColor,
+            horizon: this.horizonColor,
+            sunDirection: this.sunDirection,
+            ridge: { ...style.ridge, seed: this.routeSeed },
+        });
         this.skyDome.material.uniforms.cloudCover.value = style.clouds;
         this.scene.add(this.skyDome);
 
         this.camera = new THREE.PerspectiveCamera(48, 1, 0.1, 1200);
         this.camera.position.set(0, 5, -10);
 
-        this.hemiLight = new THREE.HemisphereLight(0xbcd6ee, 0x3d4a33, 1.55);
+        this.hemiLight = new THREE.HemisphereLight(0xbcd6ee, 0x3d4a33, style.hemi);
         this.scene.add(this.hemiLight);
 
-        this.sunLight = new THREE.DirectionalLight(0xffddb0, 2.9);
+        this.sunLight = new THREE.DirectionalLight(style.sun.color, style.sun.intensity);
         this.sunLight.target = new THREE.Object3D();
         this.scene.add(this.sunLight, this.sunLight.target);
         this.configureShadows();
 
-        const right = new THREE.Vector3().crossVectors(Y_AXIS, SUN_DIRECTION).normalize();
-        this.lightBasis = { right, up: new THREE.Vector3().crossVectors(SUN_DIRECTION, right).normalize() };
+        const right = new THREE.Vector3().crossVectors(Y_AXIS, this.sunDirection).normalize();
+        this.lightBasis = { right, up: new THREE.Vector3().crossVectors(this.sunDirection, right).normalize() };
     }
 
     configureShadows() {
@@ -262,9 +260,20 @@ class ExpeditionRenderer3D {
 
         // Terreno y decorado del modo ruta: siguen al ciclista por tramos y se apoyan en la ruta del plan.
         this.terrain = new RideTerrain(this.world);
-        this.terrain.setStyle({ ground: this.worldStyle.ground, shoulder: this.worldStyle.shoulder, reliefScale: 0.85 });
-        this.decor = new RideDecor(this.world, this.terrain);
-        this.decor.setWorld({ landscape: { ...(DECOR_LANDSCAPES[this.mission.world] || DECOR_LANDSCAPES.aurora), groundColor: `#${new THREE.Color(this.worldStyle.ground).getHexString()}` } });
+        this.terrain.setStyle({ ground: this.worldStyle.ground, shoulder: this.worldStyle.shoulder, reliefScale: this.worldStyle.relief, sideRelief: this.worldStyle.sideRelief, detail: true });
+        this.decor = new RideDecor(this.world, this.terrain, { detailed: true });
+        this.decor.setWorld({
+            landscape: {
+                objects: this.worldStyle.trees,
+                objectDensity: this.worldStyle.treeDensity,
+                groundColor: this.worldStyle.ground,
+                // El sombreado de vértice de la copa se come media luz: los tonos de landscapes.js son los que se ven.
+                roundColors: this.worldStyle.round.map((color) => new THREE.Color(color).multiplyScalar(1.35)),
+                coniferColors: this.worldStyle.conifer.map((color) => new THREE.Color(color).multiplyScalar(2)),
+                rockHsl: this.worldStyle.rock,
+                rockDensity: this.worldStyle.rocks,
+            },
+        });
         this.worldDisposers.push(() => {
             this.decor.dispose();
             this.terrain.dispose();
@@ -286,6 +295,8 @@ class ExpeditionRenderer3D {
         this.worldDisposers.push(() => this.beacon.dispose());
         this.startProps = [];
         this.worldDisposers.push(() => this.disposeStartProps());
+        this.seriesGate = null;
+        this.worldDisposers.push(() => this.disposeSeriesGate());
 
         this.applyRoute();
     }
@@ -324,6 +335,8 @@ class ExpeditionRenderer3D {
         this.mapOutline = null;
         this.profileSamples = null;
         this.beaconTarget = undefined;
+        this.series = workoutSeries(plan.blocks, this.ftp);
+        this.disposeSeriesGate();
 
         const incremental = changedFrom !== null;
         this.terrain.setRoute(this.route.threePoints, { incremental });
@@ -373,11 +386,22 @@ class ExpeditionRenderer3D {
         });
         // El talud baja del borde del asfalto hasta el suelo del corredor.
         this.shoulderMaterial = new THREE.MeshStandardMaterial({
-            color: 0xb4aa94,
+            color: 0xffffff,
+            vertexColors: true,
             map: gravel,
             roughness: 1,
         });
         gravel.repeat.set(1, 1);
+        // Del gris de la grava, junto al asfalto, al color del suelo en el borde (la textura oscurece: se compensa).
+        const textureMean = new THREE.Color(0x7c735f);
+        const seenAs = (color, level) => {
+            const wanted = new THREE.Color(color).multiplyScalar(level);
+            return new THREE.Color(wanted.r / textureMean.r, wanted.g / textureMean.g, wanted.b / textureMean.b);
+        };
+        const stone = seenAs(this.worldStyle.shoulder, 0.5);
+        const ground = seenAs(this.worldStyle.ground, 0.55);
+        const blend = stone.clone().lerp(ground, 0.75);
+        this.shoulderColors = [ground, blend, stone, stone, blend, ground].map((color) => color.toArray());
         this.worldDisposers.push(() => {
             asphalt.map.dispose();
             asphalt.bumpMap.dispose();
@@ -402,6 +426,9 @@ class ExpeditionRenderer3D {
             uSpan: 3.8,
             tRange,
             segmentLength: 2,
+            columnColors: this.shoulderColors,
+            // El borde de la grava entra y sale del suelo en vez de cortar en línea recta.
+            heightJitter: (column, meters) => (column === 1 || column === 4 ? (valueNoise(meters * 0.16, column * 9) - 0.5) * 0.5 : 0),
         });
         const road = createProfileRibbon(this.routeCurve, {
             // Ligero bombeo central para que la luz revele el relieve.
@@ -475,6 +502,34 @@ class ExpeditionRenderer3D {
         this.terrain.update(position.x, position.z, TERRAIN_BUDGET_MS);
         this.decor.update(curveMeters);
         this.updateBeacon();
+        this.updateSeriesGate();
+    }
+
+    /** Pórtico donde empieza la próxima serie («Serie 2 de 3 · 10 min · 180 W»): se ve llegar y se cruza al empezar. */
+    updateSeriesGate() {
+        const behind = this.visualDistance - 25;
+        const next = this.series.find((item) => distanceAtTime(this.plan, item.start) > behind) || null;
+        if ((this.seriesGate?.number ?? null) === (next?.number ?? null)) return;
+        this.disposeSeriesGate();
+        if (!next) return;
+        const minutes = next.duration >= 60 ? `${Math.round(next.duration / 6) / 10} min`.replace('.', ',') : `${next.duration} s`;
+        const watts = Math.round(next.watts * this.powerScale);
+        const gate = createStartGate({
+            curve: this.routeCurve,
+            t: this.route.distanceToU(distanceAtTime(this.plan, next.start)),
+            title: next.total > 1 ? `Serie ${next.number} de ${next.total}` : 'Tu serie',
+            subtitle: watts > 0 ? `${minutes} · ${watts} W` : minutes,
+            accentHex: 0xff8a4c,
+            large: true,
+        });
+        this.world.add(gate.object);
+        this.seriesGate = { ...gate, number: next.number };
+    }
+
+    disposeSeriesGate() {
+        this.seriesGate?.object.removeFromParent();
+        this.seriesGate?.dispose();
+        this.seriesGate = null;
     }
 
     /** La baliza espera en la cima de la próxima subida (oculta si ya no quedan). */
@@ -577,10 +632,10 @@ class ExpeditionRenderer3D {
         moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
         this.moteMaterial = new THREE.PointsMaterial({
             color: 0xfff1d6,
-            size: 0.09,
+            size: 0.05,
             map: getSoftDotTexture(),
             transparent: true,
-            opacity: this.reducedMotion ? 0 : 0.5,
+            opacity: this.reducedMotion ? 0 : MOTE_OPACITY,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
         });
@@ -607,7 +662,11 @@ class ExpeditionRenderer3D {
             label.sprite.position.set(0, 2.0, 0);
             cyclist.group.add(label.sprite);
             this.scene.add(cyclist.group);
+            const smallParts = findSmallParts(cyclist.group);
+            smallParts.forEach((mesh) => { mesh.castShadow = false; }); // su sombra no se distingue
             return {
+                smallParts,
+                detailed: true,
                 config,
                 cyclist,
                 label,
@@ -702,6 +761,12 @@ class ExpeditionRenderer3D {
             label.sprite.scale.set(labelWidth, labelWidth * (80 / 384) * 1.15, 1);
 
             this.placeCyclist(cyclist, rival.distance, config.lane, speed, delta);
+            const cameraDistance = this.camera.position.distanceTo(cyclist.group.position);
+            const detailed = cameraDistance < RIVAL_DETAIL_DISTANCE + (rival.detailed ? 2 : 0);
+            if (detailed !== rival.detailed) {
+                rival.detailed = detailed;
+                rival.smallParts.forEach((mesh) => { mesh.layers.set(detailed ? 0 : 1); }); // la cámara solo ve la capa 0
+            }
             const cadence = 84 + Math.sin(this.elapsed * 0.4 + config.phase * 9) * 5 + (surge && config.attacker ? 6 : 0);
             rival.crank += delta * (active ? cadence * Math.PI * 2 / 60 : 0);
             rival.wheel = (rival.wheel || 0) + wheelStep(delta, speed);
@@ -845,7 +910,7 @@ class ExpeditionRenderer3D {
 
     setReducedMotion(enabled) {
         this.reducedMotion = Boolean(enabled);
-        if (this.moteMaterial) this.moteMaterial.opacity = this.reducedMotion ? 0 : 0.5;
+        if (this.moteMaterial) this.moteMaterial.opacity = this.reducedMotion ? 0 : MOTE_OPACITY;
         if (this.particleMaterial) this.particleMaterial.opacity = this.reducedMotion ? 0 : 0.22;
         if (this.post) this.post.grade.uniforms.speedBlur.value = this.reducedMotion ? 0 : 0.08;
     }
@@ -1014,8 +1079,17 @@ class ExpeditionRenderer3D {
     }
 
     updateCamera(delta, playerPosition, tangent, visualSpeed) {
-        const preset = CAMERA_PRESETS[this.cameraMode];
         const motionScale = this.reducedMotion ? 0 : 1;
+        // En la subida la cámara baja y mira hacia arriba (se ve la rampa); en la bajada se eleva y enseña el valle.
+        const climbTarget = THREE.MathUtils.clamp((this.playerGrade || 0) / 7, -1, 1);
+        this.cameraClimb = (this.cameraClimb || 0) + (climbTarget - (this.cameraClimb || 0)) * (1 - Math.exp(-delta * 0.8));
+        const climb = this.cameraClimb;
+        const base = CAMERA_PRESETS[this.cameraMode];
+        const preset = {
+            ...base,
+            height: base.height * (1 - climb * 0.26),
+            lookHeight: base.lookHeight + Math.max(0, climb) * 0.45,
+        };
         const breathing = Math.sin(this.elapsed * 1.8) * 0.025 * motionScale * (0.2 + this.state.flow);
         const cameraTarget = playerPosition.clone()
             .add(tangent.clone().multiplyScalar(-preset.distance))
@@ -1053,8 +1127,10 @@ class ExpeditionRenderer3D {
 
     // La luz sigue al ciclista y su frustum de sombras se ajusta al texel para no parpadear.
     updateLighting(focus) {
-        const target = focus.clone();
         const preset = QUALITY_PRESETS[this.quality];
+        // La zona con sombras se adelanta: detrás de la cámara no sirve de nada.
+        const target = this.roadFrame(this.visualDistance + preset.shadowExtent * 0.45).point;
+        target.y = focus.y;
         if (preset.shadows) {
             const texel = (preset.shadowExtent * 2) / preset.shadowMap;
             const { right, up } = this.lightBasis;
@@ -1064,7 +1140,7 @@ class ExpeditionRenderer3D {
             target.addScaledVector(up, Math.round(u / texel) * texel - u);
         }
         this.sunLight.target.position.copy(target);
-        this.sunLight.position.copy(target).addScaledVector(SUN_DIRECTION, 190);
+        this.sunLight.position.copy(target).addScaledVector(this.sunDirection, 190);
         this.sunLight.target.updateMatrixWorld();
     }
 
@@ -1074,9 +1150,13 @@ class ExpeditionRenderer3D {
         const worldSky = new THREE.Color(this.worldStyle.sky);
         const goal = this.atmosphereTarget;
         goal.accent.set(palette.accent);
-        goal.fog.set(palette.fog).lerp(worldFog, 0.4);
-        goal.sky.set(palette.sky).lerp(worldSky, 0.3);
-        goal.sun.set(palette.sun);
+        goal.fog.copy(worldFog).lerp(new THREE.Color(palette.fog), palette.tint);
+        goal.sky.copy(worldSky).lerp(new THREE.Color(palette.sky), palette.tint);
+        goal.sun.set(this.worldStyle.sun.color).lerp(new THREE.Color(palette.sun), palette.tint);
+        // La sesión es un día: el último tercio va cogiendo luz de tarde.
+        const evening = smoothstep(0.6, 1, Number(this.state.progress) || 0) * 0.35;
+        goal.fog.lerp(new THREE.Color(0xf6c79a), evening);
+        goal.sun.lerp(new THREE.Color(0xffb878), evening);
         // El mal tiempo apaga los colores: cielo plomizo, niebla densa y luz difusa.
         const wet = this.wetness;
         const storm = this.weatherConfig?.kind === 'snow' ? 0xe1e8ee : 0x8d99a3;
@@ -1085,6 +1165,7 @@ class ExpeditionRenderer3D {
         goal.sun.lerp(new THREE.Color(0xdfe3e6), wet * 0.5);
         this.scene.fog.density = this.worldStyle.fogDensity * (1 + wet * 1.8);
         this.skyDome.material.uniforms.cloudCover.value = this.worldStyle.clouds - wet * 0.3;
+        this.skyDome.material.uniforms.ridgeHaze.value = wet * 0.3;
         if (this.roadMaterial) {
             const rain = this.weatherConfig?.kind === 'rain' ? wet : 0;
             this.roadMaterial.roughness = 0.9 - rain * 0.5;
@@ -1105,7 +1186,7 @@ class ExpeditionRenderer3D {
         });
         this.player.accentMaterial.emissiveIntensity = 0.35 + intensity * 0.35;
         this.particleMaterial.color.lerp(goal.accent, Math.min(1, delta * 4));
-        this.sunLight.intensity = (2.5 + this.state.flow * 0.6) * (1 - wet * 0.55);
+        this.sunLight.intensity = this.worldStyle.sun.intensity * (0.92 + this.state.flow * 0.16) * (1 - wet * 0.45);
         this.renderer.toneMappingExposure = 0.98 + this.state.flow * 0.12;
     }
 
@@ -1153,6 +1234,19 @@ class ExpeditionRenderer3D {
         });
         this.renderer.dispose();
     }
+}
+
+/** Mallas pequeñas de un ciclista (sin piel ni partes con hijos): de lejos no se ven y son la mayoría de las llamadas. */
+function findSmallParts(group) {
+    const parts = [];
+    group.traverse((object) => {
+        if (!object.isMesh || object.isSkinnedMesh) return;
+        if (!object.geometry.boundingSphere) object.geometry.computeBoundingSphere();
+        const scale = object.getWorldScale(new THREE.Vector3());
+        const radius = object.geometry.boundingSphere.radius * Math.max(scale.x, scale.y, scale.z) / RIDER_SCALE;
+        if (radius < SMALL_PART_RADIUS) parts.push(object);
+    });
+    return parts;
 }
 
 // Etiqueta flotante con el nombre y el hueco respecto al jugador.
@@ -1222,14 +1316,4 @@ function resolveQuality(quality) {
     const cores = Number(navigator.hardwareConcurrency) || 4;
     if (memory <= 2 || cores <= 2) return 'low';
     return 'medium';
-}
-
-// Semilla estable (FNV-1a) para que la misma misión tenga siempre las mismas curvas.
-function hashString(text) {
-    let hash = 2166136261;
-    for (let index = 0; index < text.length; index += 1) {
-        hash ^= text.charCodeAt(index);
-        hash = Math.imul(hash, 16777619);
-    }
-    return hash >>> 0;
 }

@@ -31,7 +31,7 @@ export class RouteIndex {
         this.fine = new Map();
         this.coarse = new Map();
         this.decimated = [];
-        this.result = { distance: Infinity, height: 0 };
+        this.result = { distance: Infinity, height: 0, side: 1 };
 
         for (let i = 0; i < count; i++) {
             const p = points[i];
@@ -153,6 +153,7 @@ export class RouteIndex {
         const out = this.result;
         let bestDist = Infinity;
         let bestHeight = this.ys[index];
+        let side = 1;
 
         for (let s = index - 1; s <= index; s++) {
             if (s < 0 || s + 1 >= this.count) continue;
@@ -167,6 +168,7 @@ export class RouteIndex {
             if (d < bestDist) {
                 bestDist = d;
                 bestHeight = this.ys[s] + (this.ys[s + 1] - this.ys[s]) * t;
+                side = abx * (z - az) - abz * (x - ax) >= 0 ? 1 : -1;
             }
         }
 
@@ -175,6 +177,7 @@ export class RouteIndex {
         }
         out.distance = bestDist;
         out.height = bestHeight;
+        out.side = side; // a qué lado de la ruta cae el punto (+1 / -1)
         return out;
     }
 }

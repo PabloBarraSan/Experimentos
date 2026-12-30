@@ -68,15 +68,14 @@ export function withColor(geometry, colorFn) {
 }
 
 // Copas cónicas por capas con borde irregular y caída de ramas.
-function buildConiferFoliage() {
-    const tiers = 9;
+export function buildConiferFoliage({ tiers = 9, radial = 16, rows = 3 } = {}) {
     const parts = [];
     for (let tier = 0; tier < tiers; tier += 1) {
         const f = tier / (tiers - 1);
         const baseY = 1.25 + f * 4.7;
         const radius = 2.05 * Math.pow(1 - f, 0.85) + 0.32;
         const height = 1.75 - f * 0.55;
-        const cone = ensureNonIndexed(new THREE.ConeGeometry(radius, height, 16, 3, true));
+        const cone = ensureNonIndexed(new THREE.ConeGeometry(radius, height, radial, rows, true));
         cone.translate(0, baseY + height / 2, 0);
         const position = cone.getAttribute('position');
         const normal = new Float32Array(position.count * 3);
@@ -120,9 +119,9 @@ export function buildTrunk(height, topRadius, baseRadius, color) {
 
 // Copa de árbol frondoso: cúmulo de blobs deformados con normales de "copa
 // unificada" para que se ilumine como un volumen, no como bolas sueltas.
-function buildCrown(blobs, crownCenter, crownRadius) {
+export function buildCrown(blobs, crownCenter, crownRadius, detail = 3) {
     const parts = blobs.map((blob, blobIndex) => {
-        const geometry = new THREE.IcosahedronGeometry(1, 3);
+        const geometry = new THREE.IcosahedronGeometry(1, detail);
         const position = geometry.getAttribute('position');
         const normal = new Float32Array(position.count * 3);
         const tint = new Float32Array(position.count * 3);
@@ -211,7 +210,7 @@ export function buildRock() {
     }));
 }
 
-function buildGrassTuft(bladeCount) {
+export function buildGrassTuft(bladeCount) {
     const positions = [];
     const colors = [];
     const normals = [];

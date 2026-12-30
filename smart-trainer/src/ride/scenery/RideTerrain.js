@@ -163,7 +163,27 @@ class TerrainLayer {
             }
             if (performance.now() > deadline) return false;
         }
+        if (!this.holeEnabled) this.stitchBorder();
         return true;
+    }
+
+    /** El borde de la capa fina se ajusta a las aristas de la gruesa: si no, entre las dos se ve el cielo. */
+    stitchBorder() {
+        const { cells, stride, positions } = this;
+        const ratio = COARSE.cell / this.cell;
+        const stitch = (vertexAt) => {
+            for (let index = 0; index < cells; index += ratio) {
+                const from = positions[vertexAt(index) * 3 + 1];
+                const to = positions[vertexAt(index + ratio) * 3 + 1];
+                for (let step = 1; step < ratio; step += 1) {
+                    positions[vertexAt(index + step) * 3 + 1] = from + ((to - from) * step) / ratio;
+                }
+            }
+        };
+        stitch((index) => index);
+        stitch((index) => cells * stride + index);
+        stitch((index) => index * stride);
+        stitch((index) => index * stride + cells);
     }
 
     /** Vuelca el trabajo terminado a la geometría visible */
@@ -254,9 +274,12 @@ export class RideTerrain {
     }
 
     /**
-     * Estilo del mundo: { ground, shoulder, reliefScale }
+     * Estilo del mundo: { ground, shoulder, reliefScale }. Solo expedición: `sideRelief` (m) levanta la ladera a un
+     * lado de la carretera y la hunde al otro, y `detail` aclara el suelo y le da grano de cerca.
      */
-    setStyle({ ground = '#6f8a4c', shoulder = '#8b7355', reliefScale = 1 } = {}) {
+    setStyle({ ground = '#6f8a4c', shoulder = '#8b7355', reliefScale = 1, sideRelief = 0, detail = false } = {}) {
+        this.sideRelief = sideRelief;
+        if (detail) this.enableDetail();
         const groundColor = naturalGround(new THREE.Color(ground));
         this.palette = createPalette({ ground: groundColor, shoulder: new THREE.Color(shoulder) });
         const hsl = { h: 0, s: 0, l: 0 };
@@ -272,9 +295,28 @@ export class RideTerrain {
             this.palette.dry.copy(groundColor).offsetHSL(0, 0, 0.04);
             this.palette.alpine.copy(groundColor).offsetHSL(0, 0, 0.03);
         }
+        if (detail) {
+            // La franja junto a la carretera es tierra con hierba, no grava clara.
+            this.palette.gravel.lerp(groundColor, 0.55).multiplyScalar(0.72);
+        }
         this.groundColor = groundColor;
         this.reliefScale = reliefScale;
         this.dirty = true;
+    }
+
+    /** La textura de detalle oscurece el color de vértice (media ~0,45 en lineal): aquí se compensa y se añade grano. */
+    enableDetail() {
+        if (this.detailed) return;
+        this.detailed = true;
+        this.material.color.setScalar(1.4);
+        this.material.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+                float groundDistance = length(vViewPosition);
+                float nearGrain = texture2D(map, vMapUv * 5.3).r - 0.68;
+                float farGrain = texture2D(map, vMapUv * 0.083 + vec2(0.37, 0.11)).r - 0.68;
+                diffuseColor.rgb *= 1.0 + nearGrain * 1.3 * (1.0 - smoothstep(8.0, 45.0, groundDistance)) + farGrain * 0.75;`);
+        };
+        this.material.needsUpdate = true;
     }
 
     /**
@@ -310,6 +352,12 @@ export class RideTerrain {
         this.fieldRef = q.height;
         this.fieldDistance = q.distance;
         this.fieldHeight = q.height - ROAD_SINK + (weight > 0 ? this.reliefAt(x, z) * weight : 0);
+        if (this.sideRelief && weight > 0) {
+            // La montaña cambia de lado cada kilómetro y pico; la caída es más suave que la ladera.
+            const swing = q.side * Math.sin(z * 0.0024 + 0.9);
+            const rise = smoothstep(ROAD_CORRIDOR + 4, 110, q.distance);
+            this.fieldHeight += this.sideRelief * rise * (swing > 0 ? swing : swing * 0.55);
+        }
     }
 
     colorAt(x, relHeight, z, slope, distance) {

@@ -17,6 +17,7 @@ import { createAmbientAudio } from '../ride/AmbientAudio.js';
 import { getSoundPrefs, saveSoundPrefs } from '../storage/settings.js';
 import { expandBlocks, BLOCK_TYPES } from '../workouts/model.js';
 import { loadVisualSettings, saveVisualSettings } from '../expedition/visualSettings.js';
+import { LANDSCAPES, landscapeFor } from '../expedition/landscapes.js';
 import { summarizeIntensity } from '../session/intensitySummary.js';
 import { createSessionFeedbackPanel } from '../components/SessionFeedbackPanel.js';
 
@@ -32,10 +33,12 @@ export function ExpeditionView({
     onCompleted,
 }) {
     let isDemo = state.connectionState !== 'connected';
+    // Sin misión propia (el plan, la biblioteca), el paisaje sale del propio entrenamiento.
+    const landscape = landscapeFor(workout, state.settings?.ftp);
     const mission = workout?.mission || {
         id: workout?.missionId || workout?.id,
         version: workout?.missionVersion || 1,
-        title: 'Valle de Aurora', world: 'aurora', terrain: 'Valle · Puerto',
+        world: landscape, title: LANDSCAPES[landscape].title, terrain: LANDSCAPES[landscape].terrain,
         objective: 'Completa el entrenamiento', checkpoints: [], decisions: [],
     };
     const visualSettings = loadVisualSettings();

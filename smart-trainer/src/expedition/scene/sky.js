@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ridged } from './noise.js';
 
 // Dirección del sol compartida por cielo, agua y luz direccional. Sol bajo
 // (~30°) para una luz dorada con sombras largas.
@@ -25,17 +26,53 @@ const NOISE_GLSL = /* glsl */`
     }
 `;
 
-export function createSky({ zenith, horizon }) {
+// Perfil de la cordillera por rumbo (360°, sin costura): alturas 0..1 y luz de cada ladera, en una textura de 1 fila.
+function createRidgeProfile(seed) {
+    const size = 1024;
+    const data = new Uint16Array(size * 4);
+    const heights = (index, frequency, offset, octaves) => {
+        const angle = (index / size) * Math.PI * 2;
+        return ridged(Math.cos(angle) * frequency + offset, Math.sin(angle) * frequency + offset * 0.7, octaves);
+    };
+    const shift = (seed % 89) * 1.31;
+    for (let index = 0; index < size; index += 1) {
+        const far = heights(index, 2.6, 20 + shift, 5);
+        const near = heights(index, 3.4, 60 + shift, 4);
+        const values = [far, near, (heights(index + 9, 2.6, 20 + shift, 4) - heights(index - 9, 2.6, 20 + shift, 4)) / 6, (heights(index + 9, 3.4, 60 + shift, 3) - heights(index - 9, 3.4, 60 + shift, 3)) / 6];
+        values.forEach((value, channel) => { data[index * 4 + channel] = THREE.DataUtils.toHalfFloat(value); });
+    }
+    const texture = new THREE.DataTexture(data, size, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    return texture;
+}
+
+/**
+ * @param {Object} [options.ridge] - Cordillera en el horizonte (solo expedición): { far, near, farHeight, nearHeight,
+ *   snow, seed } con las alturas en grados. Con ella el cielo se pinta al final, solo donde no hay nada delante.
+ */
+export function createSky({ zenith, horizon, sunDirection = SUN_DIRECTION, ridge = null }) {
     const material = new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
         fog: false,
+        defines: ridge ? { USE_RIDGE: '' } : {},
         uniforms: {
             zenithColor: { value: zenith },
             horizonColor: { value: horizon },
-            sunDirection: { value: SUN_DIRECTION.clone() },
+            sunDirection: { value: sunDirection.clone() },
             time: { value: 0 },
             cloudCover: { value: 0.5 },
+            ...(ridge ? {
+                ridgeMap: { value: createRidgeProfile(ridge.seed || 0) },
+                ridgeFar: { value: new THREE.Color(ridge.far) },
+                ridgeNear: { value: new THREE.Color(ridge.near) },
+                ridgeHeights: { value: new THREE.Vector2(Math.sin(THREE.MathUtils.degToRad(ridge.farHeight)), Math.sin(THREE.MathUtils.degToRad(ridge.nearHeight))) },
+                ridgeSnow: { value: ridge.snow },
+                ridgeHaze: { value: 0 },
+            } : {}),
         },
         vertexShader: /* glsl */`
             varying vec3 vWorldPosition;
@@ -43,6 +80,9 @@ export function createSky({ zenith, horizon }) {
                 vec4 worldPosition = modelMatrix * vec4(position, 1.0);
                 vWorldPosition = worldPosition.xyz;
                 gl_Position = projectionMatrix * viewMatrix * worldPosition;
+                #ifdef USE_RIDGE
+                    gl_Position.z = gl_Position.w; // en el plano lejano: se descarta detrás del terreno
+                #endif
             }
         `,
         fragmentShader: /* glsl */`
@@ -52,6 +92,14 @@ export function createSky({ zenith, horizon }) {
             uniform float time;
             uniform float cloudCover;
             varying vec3 vWorldPosition;
+            #ifdef USE_RIDGE
+                uniform sampler2D ridgeMap;
+                uniform vec3 ridgeFar;
+                uniform vec3 ridgeNear;
+                uniform vec2 ridgeHeights;
+                uniform float ridgeSnow;
+                uniform float ridgeHaze;
+            #endif
             ${NOISE_GLSL}
             void main() {
                 vec3 dir = normalize(vWorldPosition - cameraPosition);
@@ -88,6 +136,35 @@ export function createSky({ zenith, horizon }) {
                     sky = horizonColor;
                 }
 
+                #ifdef USE_RIDGE
+                if (h < ridgeHeights.x * 1.3) {
+                    float azimuth = atan(dir.x, dir.z) / 6.2831853;
+                    vec4 ridge = texture2D(ridgeMap, vec2(azimuth, 0.5));
+                    // Laderas orientadas al sol, más claras; el ruido rompe la silueta y dibuja barrancos.
+                    float sunSide = sign(sunDirection.x * dir.z - sunDirection.z * dir.x);
+                    float gully = noise(vec2(azimuth * 420.0, h * 150.0)) * 0.6 + noise(vec2(azimuth * 1100.0, h * 420.0)) * 0.4;
+                    float farTop = (0.16 + ridge.r * 1.15) * ridgeHeights.x;
+                    float farMask = smoothstep(farTop + 0.0012, farTop - 0.0012, h + (gully - 0.5) * 0.004);
+                    float rel = clamp(h / max(farTop, 0.001), 0.0, 1.0);
+                    // La luz se lee en diagonal: las aristas bajan torcidas desde cada pico, no en columnas.
+                    float drop = (farTop - h) * 0.55;
+                    float spurs = texture2D(ridgeMap, vec2(azimuth + drop, 0.5)).b * 0.6 - texture2D(ridgeMap, vec2(azimuth * 3.0 - drop * 2.0, 0.5)).b * 0.4;
+                    float farLit = clamp(0.84 - spurs * sunSide * 6.0 + (gully - 0.5) * 0.45, 0.5, 1.2);
+                    vec3 farColor = ridgeFar * farLit;
+                    float snowLine = smoothstep(ridgeSnow - 0.1, ridgeSnow + 0.1, (h / ridgeHeights.x) * 0.85 + (gully - 0.5) * 0.35);
+                    farColor = mix(farColor, vec3(0.93, 0.96, 1.0) * (0.35 + farLit * 0.6), snowLine * step(ridgeSnow, 0.99));
+                    farColor = mix(farColor, horizonColor, clamp(0.82 - rel * 0.6 + ridgeHaze, 0.0, 1.0));
+                    sky = mix(sky, farColor, farMask);
+
+                    float nearTop = (0.25 + ridge.g) * ridgeHeights.y;
+                    float nearMask = smoothstep(nearTop + 0.001, nearTop - 0.001, h + (gully - 0.5) * 0.003);
+                    float nearSpurs = texture2D(ridgeMap, vec2(azimuth * 2.0 + (nearTop - h), 0.5)).a;
+                    float nearLit = clamp(0.8 - nearSpurs * sunSide * 3.0 + (gully - 0.5) * 0.5, 0.5, 1.15);
+                    vec3 nearColor = mix(ridgeNear * nearLit, horizonColor, clamp(0.72 - clamp(h / max(nearTop, 0.001), 0.0, 1.0) * 0.3 + ridgeHaze, 0.0, 1.0));
+                    sky = mix(sky, nearColor, nearMask);
+                }
+                #endif
+
                 gl_FragColor = vec4(sky, 1.0);
                 #include <tonemapping_fragment>
                 #include <colorspace_fragment>
@@ -96,7 +173,9 @@ export function createSky({ zenith, horizon }) {
     });
     const dome = new THREE.Mesh(new THREE.SphereGeometry(760, 48, 28), material);
     dome.frustumCulled = false;
-    dome.renderOrder = -10;
+    // Con cordillera va detrás de todo lo opaco: el terreno tapa más de media pantalla y ahí no se calculan nubes.
+    dome.renderOrder = ridge ? 1000 : -10;
+    if (ridge) material.addEventListener('dispose', () => material.uniforms.ridgeMap.value.dispose());
     return dome;
 }
 

@@ -13,7 +13,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm, hash2, smoothstep } from '../../expedition/scene/noise.js';
-import { buildFarTree, buildRock, buildTrunk, createRandom, finalize, withColor } from '../../expedition/scene/vegetation.js';
+import {
+    buildConiferFoliage, buildCrown, buildFarTree, buildGrassTuft, buildRock, buildTrunk, createRandom, finalize, withColor,
+} from '../../expedition/scene/vegetation.js';
 
 const CELL = 20;            // metros de ruta por celda
 const BEHIND = 150;         // metros de ventana por detrás del ciclista
@@ -22,6 +24,12 @@ const CELLS_PER_FRAME = 2;  // celdas nuevas que se calculan por frame
 
 // Capacidad máxima de instancias por tipo (limita el coste de render)
 const CAPACITY = { conifer: 420, round: 420, bush: 220, rock: 220 };
+
+// Decorado detallado (expedición): lo que está a menos de NEAR_AHEAD metros usa mallas con más detalle y da sombra;
+// lo demás, versiones ligeras sin sombra. Los tipos «near» comparten colores con su versión lejana.
+const NEAR_AHEAD = 90;
+const DETAILED_CAPACITY = { coniferNear: 110, roundNear: 110, conifer: 420, round: 420, bush: 220, rock: 260, grass: 1500 };
+const GRASS_AHEAD = 110;
 
 const TREE_OBJECTS = ['tree', 'pine_tree', 'palm', 'olive_tree'];
 
@@ -59,12 +67,61 @@ function buildBushGeometry() {
     return buildBlob(0, 0.55, 0, 1, 0.75);
 }
 
+/** Pino con tronco, en una sola malla (el tronco va en color de vértice). */
+function buildConifer(options) {
+    const trunk = withColor(buildTrunk(1.9, 0.12, 0.2, new THREE.Color(1, 1, 1)), () => [0.85, 0.42, 0.42]);
+    return mergeGeometries([buildConiferFoliage(options), trunk]);
+}
+
+/** Copa de frondosa hecha de muchos cúmulos, con las normales de una copa única. */
+function buildDetailedCrown(detail) {
+    const blobs = [
+        { x: 0, y: 3.9, z: 0, r: 1.45, sx: 1, sy: 0.92 },
+        { x: -1.15, y: 3.35, z: 0.3, r: 1.0, sx: 1, sy: 0.85 },
+        { x: 1.1, y: 3.45, z: -0.25, r: 1.05, sx: 1, sy: 0.85 },
+        { x: 0.25, y: 4.95, z: 0.15, r: 1.0, sx: 1, sy: 0.9 },
+        { x: -0.4, y: 3.2, z: -1.1, r: 0.95, sx: 1, sy: 0.85 },
+        { x: 0.45, y: 3.3, z: 1.1, r: 0.95, sx: 1, sy: 0.85 },
+    ];
+    return buildCrown(detail > 0 ? blobs : blobs.slice(0, 4), new THREE.Vector3(0, 3.7, 0), 2.4, detail);
+}
+
+/** Moteado de hojas en el fragmento: rompe las caras planas sin añadir triángulos. */
+function addLeafDapple(material) {
+    material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vLeaf;')
+            .replace('#include <begin_vertex>', `#include <begin_vertex>
+                vLeaf = (instanceMatrix * vec4(position, 1.0)).xyz;`);
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>
+                varying vec3 vLeaf;
+                float leafHash(vec2 p) { p = fract(p * vec2(0.1031, 0.1137)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.13); }
+                float leafNoise(vec2 p) {
+                    vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(leafHash(i), leafHash(i + vec2(1.0, 0.0)), f.x),
+                               mix(leafHash(i + vec2(0.0, 1.0)), leafHash(i + vec2(1.0, 1.0)), f.x), f.y);
+                }`)
+            .replace('#include <color_fragment>', `#include <color_fragment>
+                float leafFade = 1.0 - smoothstep(35.0, 110.0, length(vViewPosition));
+                if (leafFade > 0.0) {
+                    // Dos planos cruzados: con uno solo el moteado se estira en vetas.
+                    float leaf = leafNoise(vLeaf.xy * 5.5) * 0.5 + leafNoise(vLeaf.zy * 6.5 + 17.0) * 0.5;
+                    diffuseColor.rgb *= mix(1.0, 0.35 + leaf * 1.3, leafFade);
+                }`);
+    };
+}
+
 export class RideDecor {
     /**
      * @param {THREE.Scene} scene
      * @param {RideTerrain} terrain - Consulta de altura/distancia a la ruta
+     * @param {{ detailed?: boolean }} [options] - detailed: árboles con detalle cerca y ligeros lejos, y hierba en el
+     *   borde de la carretera (expedición)
      */
-    constructor(scene, terrain) {
+    constructor(scene, terrain, { detailed = false } = {}) {
+        this.detailed = detailed;
+        this.capacity = detailed ? DETAILED_CAPACITY : CAPACITY;
         this.scene = scene;
         this.terrain = terrain;
         this.group = new THREE.Group();
@@ -94,6 +151,38 @@ export class RideDecor {
         const barkMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
         const rockMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
         this.disposables.push(foliageMaterial, barkMaterial, rockMaterial);
+
+        if (detailed) {
+            const lit = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+            addLeafDapple(lit);
+            const grassMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+            // Las briznas se iluminan como el suelo por las dos caras.
+            grassMaterial.onBeforeCompile = (shader) => {
+                shader.fragmentShader = shader.fragmentShader.replace(
+                    '#include <normal_fragment_begin>',
+                    THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'),
+                );
+            };
+            this.disposables.push(lit, grassMaterial);
+            const trunk = buildTrunk(3.1, 0.12, 0.25, new THREE.Color(0x7a6148));
+            const capacity = this.capacity;
+            this.kinds = {
+                coniferNear: [this._makeMesh(buildConifer({ tiers: 8, radial: 11, rows: 2 }), lit, capacity.coniferNear, true, true)],
+                roundNear: [
+                    this._makeMesh(buildDetailedCrown(2), lit, capacity.roundNear, true, true),
+                    this._makeMesh(trunk, barkMaterial, capacity.roundNear, false, true),
+                ],
+                conifer: [this._makeMesh(buildConifer({ tiers: 5, radial: 7, rows: 1 }), lit, capacity.conifer, true, false)],
+                round: [
+                    this._makeMesh(buildDetailedCrown(1), foliageMaterial, capacity.round, true, false),
+                    this._makeMesh(trunk, barkMaterial, capacity.round, false, false),
+                ],
+                bush: [this._makeMesh(buildBushGeometry(), lit, capacity.bush, true, false)],
+                rock: [this._makeMesh(buildRock(), rockMaterial, capacity.rock, true, true)],
+                grass: [this._makeMesh(buildGrassTuft(9), grassMaterial, capacity.grass, true, false)],
+            };
+            return;
+        }
 
         const roundTrunk = buildTrunk(2.8, 0.1, 0.22, new THREE.Color(0x6e5640));
 
@@ -178,10 +267,12 @@ export class RideDecor {
         const conifer = [0x24492f, 0x2b5637, 0x31603c, 0x3a6a40].map((c) => new THREE.Color(c));
         const olive = objects.includes('olive_tree');
         const round = (olive ? [0x7d8a4a, 0x6b7a3e, 0x8f9552, 0x768444] : [0x6d8a3e, 0x7f9a44, 0x5f8446, 0x9aa246]).map((c) => new THREE.Color(c));
+        if (landscape.coniferColors) conifer.splice(0, conifer.length, ...landscape.coniferColors.map((c) => new THREE.Color(c)));
+        if (landscape.roundColors) round.splice(0, round.length, ...landscape.roundColors.map((c) => new THREE.Color(c)));
         if (snowy) conifer.forEach((c) => c.lerp(new THREE.Color(0xe8eef0), 0.3));
 
-        this.flags = { conifers, rounds, bushes: hasTrees, density };
-        this.palettes = { conifer, round, snowy, dark };
+        this.flags = { conifers, rounds, bushes: hasTrees, density, rocks: landscape.rockDensity ?? 1 };
+        this.palettes = { conifer, round, snowy, dark, ground, rock: landscape.rockHsl || null };
         this._reset();
     }
 
@@ -209,10 +300,10 @@ export class RideDecor {
         if (!this.curve || !this.palettes || start < 0 || start > this.length) return out;
 
         const random = createRandom((this.seed ^ Math.imul(index + 7919, 2654435761)) >>> 0);
-        const { conifers, rounds, bushes, density } = this.flags;
+        const { conifers, rounds, bushes, density, rocks } = this.flags;
         const treeAttempts = conifers + rounds > 0 ? Math.ceil(density * 16) : 0;
-        const bushAttempts = bushes ? Math.ceil(density * 5) : 0;
-        const rockAttempts = 2 + Math.round((1 - density) * 3);
+        const bushAttempts = bushes ? Math.ceil(density * (this.detailed && this.palettes.snowy ? 1 : 5)) : 0;
+        const rockAttempts = Math.round((2 + Math.round((1 - density) * 3)) * rocks);
         const terrain = this.terrain;
 
         // Punto lateral a la carretera; null si cae en una ladera o cerca de otro tramo de ruta
@@ -242,13 +333,15 @@ export class RideDecor {
             const point = roadside(9, 75, 1.25, 0.2);
             if (!point) continue;
             const grove = smoothstep(0.34, 0.62, fbm(point.x * 0.02 + 5, point.z * 0.02 - 2, 3));
+            // Detallado: masas de bosque con claros abiertos entre ellas.
+            const openness = this.detailed ? smoothstep(0.36, 0.55, fbm(point.x * 0.0065 - 3, point.z * 0.0065 + 11, 2)) : 1;
             const accept = random();
             const pick = random();
             const scale = 0.85 + random() * 0.85;
             const yaw = random() * Math.PI * 2;
             const hue = random();
             const squash = 0.9 + random() * 0.3;
-            if (accept > 0.15 + grove * 0.85) continue;
+            if (accept > (0.15 + grove * 0.85) * (0.12 + openness * 0.88)) continue;
             const isConifer = pick * (conifers + rounds) < conifers;
             out.push({
                 kind: isConifer ? 'conifer' : 'round',
@@ -284,6 +377,17 @@ export class RideDecor {
             out.push({ kind: 'rock', ...point, scale, sy: scale * flat, yaw, tiltX, tiltZ, sink: -scale * 0.25, hue });
         }
 
+        // Matas que se comen el borde del arcén (en la nieve asoman pocas).
+        const grassAttempts = this.detailed ? (this.palettes.snowy ? 24 : 190) : 0;
+        for (let i = 0; i < grassAttempts; i++) {
+            const point = roadside(4.5, 17, 1.9, 1);
+            const scale = 0.28 + random() * 0.34;
+            const yaw = random() * Math.PI * 2;
+            const hue = random();
+            if (!point) continue;
+            out.push({ kind: 'grass', ...point, scale, sy: scale * (0.7 + random() * 0.5), yaw, tiltX: 0, tiltZ: 0, sink: -0.05, hue });
+        }
+
         return out;
     }
 
@@ -298,6 +402,8 @@ export class RideDecor {
         const first = Math.max(0, Math.floor((distance - BEHIND) / CELL));
         const last = Math.min(maxCell, Math.floor((distance + AHEAD) / CELL));
         const center = Math.floor(distance / CELL);
+        if (this.detailed && center !== this.centerCell) this.needsFill = true; // cambia qué queda cerca
+        this.centerCell = center;
 
         if (first !== this.firstCell || last !== this.lastCell) {
             this.firstCell = first;
@@ -332,23 +438,29 @@ export class RideDecor {
 
     /** Reescribe las matrices y colores de los InstancedMesh con las celdas de la ventana */
     _fill(first, last) {
-        const counts = { conifer: 0, round: 0, bush: 0, rock: 0 };
+        const counts = Object.fromEntries(Object.keys(this.kinds).map((kind) => [kind, 0]));
+        const { capacity } = this;
         const { dummy, color, palettes } = this;
 
         for (let k = first; k <= last; k++) {
             const placements = this.cache.get(k);
             if (!placements) continue;
+            const ahead = (k - this.centerCell) * CELL;
+            const near = this.detailed && ahead > -60 && ahead < NEAR_AHEAD;
             for (const p of placements) {
-                const slot = counts[p.kind];
-                if (slot >= CAPACITY[p.kind]) continue;
-                counts[p.kind] = slot + 1;
+                if (p.kind === 'grass' && (ahead < -40 || ahead > GRASS_AHEAD)) continue;
+                const wanted = near && (p.kind === 'conifer' || p.kind === 'round') ? `${p.kind}Near` : p.kind;
+                const kind = counts[wanted] < capacity[wanted] ? wanted : p.kind;
+                const slot = counts[kind];
+                if (slot >= capacity[kind]) continue;
+                counts[kind] = slot + 1;
 
                 dummy.position.set(p.x, p.y + p.sink, p.z);
                 dummy.rotation.set(p.tiltX, p.yaw, p.tiltZ);
                 dummy.scale.set(p.scale, p.sy, p.scale);
                 dummy.updateMatrix();
 
-                for (const part of this.kinds[p.kind]) {
+                for (const part of this.kinds[kind]) {
                     part.mesh.setMatrixAt(slot, dummy.matrix);
                     if (part.colored) part.mesh.setColorAt(slot, this._colorFor(p, color, palettes));
                 }
@@ -375,11 +487,19 @@ export class RideDecor {
                 const base = palettes.round[Math.floor(p.hue * palettes.round.length) % palettes.round.length];
                 return color.copy(base).offsetHSL((p.hue - 0.5) * 0.03, 0, (p.hue - 0.5) * 0.06);
             }
+            case 'grass':
+                return color.copy(palettes.ground).offsetHSL((p.hue - 0.5) * 0.04, 0.04, (p.hue - 0.45) * 0.12);
             case 'bush': {
                 const base = palettes.round[Math.floor(p.hue * palettes.round.length) % palettes.round.length];
+                // Detallado: matorral del color del suelo; con el de las copas, en otoño parecían calabazas.
+                if (this.detailed) return color.copy(palettes.ground).lerp(palettes.conifer[0], 0.35 + p.hue * 0.3).multiplyScalar(0.95);
                 return color.copy(base).offsetHSL(0, -0.03, -0.04);
             }
             default: {
+                if (palettes.rock) {
+                    const [h, s, l] = palettes.rock;
+                    return color.setHSL(h + (p.hue - 0.5) * 0.04, s, l + (p.hue - 0.5) * 0.18);
+                }
                 if (palettes.dark) return color.setHSL(0.02 + p.hue * 0.04, 0.12, 0.1 + p.hue * 0.1);
                 if (palettes.snowy) return color.setHSL(0.6, 0.05, 0.5 + p.hue * 0.25);
                 return color.setHSL(0.09 + p.hue * 0.06, 0.06, 0.42 + p.hue * 0.2);

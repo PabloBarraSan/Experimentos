@@ -8,14 +8,17 @@ export const ASPHALT_WIDTH = 5.9;
 // para que los texels sean cuadrados y no salgan vetas alargadas.
 // Opcionales: `tRange` limita la cinta a un tramo [t0, t1] de la curva (la
 // textura sigue siendo continua entre tramos) y `segmentLength` fija la
-// separación entre filas en metros.
-export function createProfileRibbon(curve, { profile, material, tileMeters, lift = 0, uSpan = null, tRange = [0, 1], segmentLength = 1.4 }) {
+// separación entre filas en metros. `columnColors` da un color por columna del
+// perfil (el material debe usar vertexColors) y `heightJitter(columna, metros)`
+// suma metros de altura, para que un borde no sea una línea recta.
+export function createProfileRibbon(curve, { profile, material, tileMeters, lift = 0, uSpan = null, tRange = [0, 1], segmentLength = 1.4, columnColors = null, heightJitter = null }) {
     const length = curve.getLength();
     const [t0, t1] = tRange;
     const segments = Math.max(1, Math.ceil(((t1 - t0) * length) / segmentLength));
     const columns = profile.length;
     const positions = new Float32Array((segments + 1) * columns * 3);
     const uvs = new Float32Array((segments + 1) * columns * 2);
+    const colors = columnColors ? new Float32Array((segments + 1) * columns * 3) : null;
     const indices = [];
     const minOffset = profile[0][0];
     const maxOffset = profile[columns - 1][0];
@@ -32,9 +35,10 @@ export function createProfileRibbon(curve, { profile, material, tileMeters, lift
             const index = row * columns + column;
             positions.set([
                 point.x + (sideX / norm) * offset,
-                point.y + dy + lift,
+                point.y + dy + lift + (heightJitter ? heightJitter(column, t * length) : 0),
                 point.z + (sideZ / norm) * offset,
             ], index * 3);
+            if (colors) colors.set(columnColors[column], index * 3);
             uvs.set([(offset - minOffset) / span, (t * length) / tileMeters], index * 2);
         }
         if (row < segments) {
@@ -48,6 +52,7 @@ export function createProfileRibbon(curve, { profile, material, tileMeters, lift
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    if (colors) geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
     const mesh = new THREE.Mesh(geometry, material);

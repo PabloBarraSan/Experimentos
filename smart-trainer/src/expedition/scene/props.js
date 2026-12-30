@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { hash2 } from './noise.js';
 
-function bannerTexture(title, subtitle, accent) {
+function bannerTexture(title, subtitle, accent, large = false) {
     const canvas = document.createElement('canvas');
     canvas.width = 1024;
     canvas.height = 256;
@@ -19,10 +19,11 @@ function bannerTexture(title, subtitle, accent) {
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     context.font = '800 96px "Inter", "Helvetica Neue", Arial, sans-serif';
-    context.fillText(title.toUpperCase(), 512, 108);
+    context.fillText(title.toUpperCase(), 512, large ? 84 : 108);
     context.fillStyle = accent;
-    context.font = '600 36px "Inter", Arial, sans-serif';
-    context.fillText(subtitle.toUpperCase().split('').join(' '), 512, 194);
+    // `large`: el subtítulo lleva datos (minutos y vatios) y se tiene que leer desde la bici.
+    context.font = `${large ? '800 76px' : '600 36px'} "Inter", Arial, sans-serif`;
+    context.fillText(large ? subtitle : subtitle.toUpperCase().split('').join(' '), 512, 194);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 8;
@@ -38,7 +39,7 @@ function placeOnRoute(object, curve, t, lateral = 0) {
 }
 
 // Pórtico de salida: estructura de acero con pancarta y tira LED emisiva.
-export function createStartGate({ curve, t, title, accentHex }) {
+export function createStartGate({ curve, t, title, subtitle = 'Salida', accentHex, large = false }) {
     const gate = new THREE.Group();
     const steel = new THREE.MeshStandardMaterial({ color: 0x9aa4a6, roughness: 0.4, metalness: 0.85 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x1b2427, roughness: 0.6, metalness: 0.4 });
@@ -59,7 +60,7 @@ export function createStartGate({ curve, t, title, accentHex }) {
     stripe.position.set(0, 6.05, 0.22);
     const stripeBack = stripe.clone();
     stripeBack.position.z = -0.22;
-    const bannerMap = bannerTexture(title, 'Salida', `#${new THREE.Color(accentHex).getHexString()}`);
+    const bannerMap = bannerTexture(title, subtitle, `#${new THREE.Color(accentHex).getHexString()}`, large);
     const bannerMaterial = new THREE.MeshStandardMaterial({
         map: bannerMap,
         emissive: 0xffffff,
@@ -77,7 +78,7 @@ export function createStartGate({ curve, t, title, accentHex }) {
     gate.traverse((child) => {
         if (child.isMesh) child.castShadow = true;
     });
-    gate.scale.setScalar(0.82);
+    gate.scale.setScalar(large ? 1.05 : 0.82);
     placeOnRoute(gate, curve, t);
     return { object: gate, dispose: () => disposeTree(gate) };
 }
