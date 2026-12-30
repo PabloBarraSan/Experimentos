@@ -15,13 +15,6 @@ function blockPercent(block, ftp = 0) {
     return { start, end, mean: (start + end) / 2 };
 }
 
-export function targetWatts(block, ftp) {
-    if (block.targetType && block.targetType !== 'power_ftp') {
-        return block.targetType === 'power_absolute' ? Math.round(block.targetValue) : null;
-    }
-    return Math.round((blockPercent(block, ftp).mean / 100) * ftp);
-}
-
 export function describeLap(block) {
     if (block.type === BLOCK_TYPES.INTERVAL && block.repeat > 1) {
         return `SERIE ${(block.repeatIndex ?? 0) + 1}/${block.repeat}`;
@@ -59,6 +52,7 @@ export class LapTracker {
         lap.powers += power;
         lap.targetSum += targetPower || 0;
         lap.samples += 1;
+        lap.seconds = blockElapsed;
         // Los primeros segundos son transición: no penalizan el tiempo en zona.
         if (targetPower > 0 && blockElapsed > 8) {
             lap.zoneCounted += 1;
@@ -86,6 +80,7 @@ export class LapTracker {
             avgTarget: Math.round(lap.targetSum / lap.samples),
             zonePercent: lap.zoneCounted ? Math.round((lap.zoneSamples / lap.zoneCounted) * 100) : null,
             duration: lap.samples,
+            seconds: lap.seconds,
         };
         summary.percent = summary.avgTarget ? Math.round((summary.avgPower / summary.avgTarget) * 100) : null;
         this.laps.push(summary);

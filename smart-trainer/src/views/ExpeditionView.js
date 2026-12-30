@@ -12,11 +12,11 @@ import { createWorkoutControls } from './workoutControls.js';
 import './expedition-hud.css';
 import { createSessionResult } from '../components/SessionResult.js';
 import { createFitnessTestResultPanel } from '../components/FitnessTestResultPanel.js';
-import { LapTracker, createClimbProfile, createMiniMap, createRacePanel, createWorkoutStrip, targetWatts } from './expeditionHud.js';
+import { LapTracker, createClimbProfile, createMiniMap, createRacePanel, createWorkoutStrip } from './expeditionHud.js';
 import { blockTitle, createFocusPanel, createSeriesCard } from './hudFocus.js';
 import { createAmbientAudio } from '../ride/AmbientAudio.js';
 import { getSoundPrefs, saveSoundPrefs } from '../storage/settings.js';
-import { expandBlocks, BLOCK_TYPES } from '../workouts/model.js';
+import { expandBlocks, getTargetAtTime, BLOCK_TYPES } from '../workouts/model.js';
 import { loadVisualSettings, saveVisualSettings } from '../expedition/visualSettings.js';
 import { LANDSCAPES, landscapeFor, workoutSeries } from '../expedition/landscapes.js';
 import { summarizeIntensity } from '../session/intensitySummary.js';
@@ -43,6 +43,8 @@ export function ExpeditionView({
         objective: 'Completa el entrenamiento', checkpoints: [], decisions: [],
     };
     const visualSettings = loadVisualSettings();
+    // Sin FTP guardado, los paneles calculan con el mismo valor de respaldo que la ruta.
+    const planFtp = Number(state.settings?.ftp) > 0 ? Number(state.settings.ftp) : 200;
     // Cambia si se salta o alarga un bloque (onPlanChange del controller).
     let totalDuration = Math.max(1, workout?.stats?.totalDuration || 1);
     const recoveredElapsed = Number(recoveredSession?.elapsedTime || recoveredSession?.duration) || 0;
@@ -220,7 +222,10 @@ export function ExpeditionView({
         climbProfile.setMode(extras);
         coachRow.style.display = extras === 'full' ? '' : 'none';
         const opacity = visualSettings.hud === 'hidden' ? '0' : '1';
-        for (const element of [focusPanel.element, seriesCard.element, modeLabel, workoutStrip.element]) element.style.opacity = opacity;
+        for (const element of [focusPanel.element, seriesCard.element, modeLabel, workoutStrip.element]) {
+            element.style.opacity = opacity;
+            element.setAttribute('aria-hidden', String(opacity === '0'));
+        }
         if (visualSettings.hud === 'hidden') stagePrompt.style.opacity = '0';
     };
     applyHudExtras();
@@ -620,17 +625,20 @@ export function ExpeditionView({
         const focusRect = focusPanel.element.getBoundingClientRect();
         const margin = compact ? 12 : 18;
         let below = Math.round((focusPanel.element.offsetTop + focusPanel.element.offsetHeight)) + 10;
-        // En el móvil no queda hueco al lado del panel para la etiqueta del modo ni para la clasificación.
-        modeLabel.style.top = compact ? `${below}px` : '18px';
+        // Si no queda hueco al lado del panel (móvil, ventana estrecha), bajan la etiqueta del modo y la clasificación.
+        const tight = focusRect.left / scale < 110;
+        modeLabel.style.top = tight ? `${below}px` : '18px';
         racePanel.element.style.left = `${margin}px`;
-        racePanel.element.style.top = `${compact ? below + 32 : below}px`;
+        racePanel.element.style.top = `${tight ? below + 32 : below}px`;
         // El resultado de la serie va al lado del panel principal; si no cabe, debajo.
         const card = seriesCard.element;
         card.style.top = `${focusPanel.element.offsetTop}px`;
         card.style.right = `${margin}px`;
         if (seriesCard.visible && card.getBoundingClientRect().left < focusRect.right + 10) {
             card.style.top = `${below}px`;
-            if (compact) below += card.offsetHeight + 10; // en pantallas anchas el aviso cabe a su lado
+            // El aviso va centrado: si con su ancho máximo llegaría a la tarjeta, baja por debajo de ella.
+            const promptRight = (focusRect.left + focusRect.right) / 2 + (Math.min(640 * scale, window.innerWidth * 0.82) / 2);
+            if (promptRight > card.getBoundingClientRect().left) below += card.offsetHeight + 10;
         }
         stagePrompt.style.top = `${below}px`;
         deviceAlert.style.top = `${Math.round(below * scale)}px`;
@@ -835,7 +843,7 @@ export function ExpeditionView({
                 const finishedLap = lapTracker.start(block, block.index ?? 0);
                 clearTimeout(seriesCardTimeout);
                 const wasSeries = planSeries().some((item) => item.blockIndex === finishedLap?.index);
-                if (wasSeries && finishedLap.duration >= 30) {
+                if (wasSeries && finishedLap.seconds >= 25) {
                     seriesCard.show(blockTitle(finishedLap, finishedLap.index, planSeries()), finishedLap);
                     // En el descanso se queda hasta la serie siguiente; si se enlaza con otro esfuerzo, solo un momento.
                     if (block.type !== BLOCK_TYPES.REST) seriesCardTimeout = setTimeout(hideSeriesCard, 8000);
@@ -972,7 +980,7 @@ export function ExpeditionView({
 
     /** Series del entrenamiento original: saltar o alargar un bloque no cambia su número. */
     function planSeries() {
-        return workoutSeries(expandBlocks(workout?.blocks || []), state.settings.ftp);
+        return workoutSeries(expandBlocks(workout?.blocks || []), planFtp);
     }
 
     function planBlocks() {
@@ -996,7 +1004,7 @@ export function ExpeditionView({
                 isSeries: isSeries(index + 1),
                 duration: next.duration,
                 title: blockTitle(next, index + 1, series),
-                watts: Math.round((targetWatts(next, state.settings.ftp) || 0) * intensity),
+                watts: Math.round((Number(getTargetAtTime(next, 0, planFtp).power) || 0) * intensity),
             },
         });
     }
@@ -1023,8 +1031,9 @@ export function ExpeditionView({
         container.style.setProperty('--zone', zone.color);
         focusPanel.update({
             power,
-            zone: zone.label,
-            heartRate: hr || null,
+            zone: Number(state.settings.ftp) > 0 ? zone.label : '',
+            // Una lectura vieja (pulsómetro cortado) no se enseña como si fuera de ahora.
+            heartRate: hrReconnecting || frame.quality.heartRate === 'stale' ? null : hr || null,
             heartNote: hrReconnecting || frame.quality.heartRate === 'stale' ? 'Reconectando…' : 'Sin pulso',
         });
         if (flow.sampled !== false) {

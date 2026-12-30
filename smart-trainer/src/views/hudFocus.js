@@ -147,7 +147,7 @@ export function createFocusPanel() {
             pulse.set({
                 label: 'Pulso',
                 text: data.heartRate ? String(Math.round(data.heartRate)) : '--',
-                units: showNext && falling() ? 'lpm ↓' : 'lpm',
+                units: showNext && data.heartRate && falling() ? 'lpm ↓' : 'lpm',
                 foot: data.heartRate ? `Fin en ${end}` : data.heartNote || 'Sin pulso',
             });
         } else {
@@ -174,7 +174,11 @@ export function createFocusPanel() {
                 const now = Date.now();
                 if (!pulses.length || now - pulses[pulses.length - 1].at >= 1000) pulses.push({ at: now, value: changes.heartRate });
                 while (pulses.length && now - pulses[0].at > TREND_SECONDS * 1000) pulses.shift();
+                pulse.icon.style.animationPlayState = 'running';
                 pulse.icon.style.animationDuration = `${(60 / Math.max(40, changes.heartRate)).toFixed(2)}s`;
+            } else if ('heartRate' in changes) {
+                pulses.length = 0;
+                pulse.icon.style.animationPlayState = 'paused';
             }
             render();
         },
