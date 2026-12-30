@@ -13,7 +13,8 @@ Hecho: seis paisajes ligados al entreno y pórticos por serie; HUD nuevo con mod
 4. **Cámaras.** Planos distintos en los descansos, las cimas y la meta.
 5. **Sonido.** Hecho (`src/game/VoiceCoach.js`, `src/ride/AmbientAudio.js`): voz del navegador que avisa de la serie, cuenta
    «tres, dos, uno» y dice cómo va el duelo; ambiente por paisaje y público con palmas y cencerros. Todo sintetizado.
-6. **Mandos Zwift Play en la expedición.** Intensidad, saltar bloque y pausa sin soltar el manillar.
+6. **Mandos Zwift Play en la expedición.** Hecho (`src/game/padControls.js`): intensidad, pausa, +1 min, saltar bloque
+   (manteniendo) y elegir ruta sin soltar el manillar. Falta probarlo con los mandos.
 7. **Progreso.** Medallas, rachas, semana a semana y ropa o bicis que se desbloquean.
 8. **Ciclista.** Ponerse de pie en las rampas, beber en el descanso, gestos al acabar y tu ropa y tu bici.
 9. **Al acabar.** Resumen con cada serie comparada con la anterior y repetición de los mejores momentos.

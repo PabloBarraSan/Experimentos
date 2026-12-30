@@ -11,6 +11,7 @@ import {
     comparable, compareSeries, pickRival, pulseCounts, rivalPoint, rivalPower, seriesRecord, shortDate, summarizeSeries, summarizeSession,
 } from '../game/RivalService.js';
 import { VoiceCoach, duelPhrase, duelResultPhrase, nextSeriesPhrase, seriesEndPhrase, seriesMoment } from '../game/VoiceCoach.js';
+import { PAD_HELP, createPadControls } from '../game/padControls.js';
 import { createWorkoutControls } from './workoutControls.js';
 import './expedition-hud.css';
 import { createSessionResult } from '../components/SessionResult.js';
@@ -311,6 +312,19 @@ export function ExpeditionView({
         children: [cameraButton, hudButton, sizeButton, soundButton, voiceButton],
     });
     // Controles del entrenamiento (intensidad, saltar/alargar bloque, ERG), encima de pausa y finalizar.
+    const nudgeIntensity = (delta) => {
+        if (controller?.state !== SESSION_STATE.RUNNING && controller?.state !== SESSION_STATE.PAUSED) return null;
+        return changeIntensity(controller.getAssistState().intensity + delta);
+    };
+    const skipBlock = () => {
+        // Se marca antes: al saltar, el cambio de bloque llega dentro de la misma llamada.
+        cutShort = true;
+        if (controller?.skipBlock()) showStagePrompt('Bloque saltado');
+        else cutShort = false;
+    };
+    const extendBlock = (seconds) => {
+        if (controller?.extendBlock(seconds)) showStagePrompt(`Bloque alargado ${Math.round(seconds / 60)} min`);
+    };
     const changeIntensity = (percent) => {
         const applied = controller?.setIntensity(percent) ?? percent;
         workoutControls.setIntensity(applied);
@@ -321,6 +335,7 @@ export function ExpeditionView({
             renderer?.syncWorkout?.({ powerScale: applied / 100, elapsed: latestTick?.totalElapsedTime || 0, force: true });
         }
         showStagePrompt(`Intensidad ${applied} %`);
+        return applied;
     };
     const toggleErg = (enabled) => {
         const applied = controller?.setErgEnabled(enabled) ?? enabled;
@@ -329,15 +344,8 @@ export function ExpeditionView({
     };
     const workoutControls = createWorkoutControls({
         onIntensityChange: changeIntensity,
-        onSkip: () => {
-            // Se marca antes: al saltar, el cambio de bloque llega dentro de la misma llamada.
-            cutShort = true;
-            if (controller?.skipBlock()) showStagePrompt('Bloque saltado');
-            else cutShort = false;
-        },
-        onExtend: (seconds) => {
-            if (controller?.extendBlock(seconds)) showStagePrompt(`Bloque alargado ${Math.round(seconds / 60)} min`);
-        },
+        onSkip: skipBlock,
+        onExtend: extendBlock,
         onErgToggle: toggleErg,
     });
     workoutControls.setDisabled(true);
@@ -677,7 +685,7 @@ export function ExpeditionView({
         stagePrompt.style.top = `${below}px`;
         deviceAlert.style.top = `${Math.round(below * scale)}px`;
         // Botones y minimapa cuelgan por debajo de las cifras: nunca las tapan.
-        const promptHeight = compact ? 74 : 48;
+        const promptHeight = compact ? Math.max(74, stagePrompt.offsetHeight + 10) : 48;
         // En móvil ocupan todo el ancho: van por debajo del panel del rival.
         const duelBottom = compact && duelPanel.visible ? leftTop + duelPanel.element.offsetHeight + 10 : 0;
         visualControls.style.top = `${Math.round((Math.max(below + promptHeight, duelBottom) * scale) / chromeScale)}px`;
@@ -832,7 +840,7 @@ export function ExpeditionView({
                     revealChrome();
                     if (!chromeHintShown) {
                         chromeHintShown = true;
-                        showStagePrompt('Mueve el ratón o toca la pantalla para ver los controles');
+                        showStagePrompt(pads?.isConnected() ? PAD_HELP : 'Mueve el ratón o toca la pantalla para ver los controles');
                     }
                 } else {
                     showChrome();
@@ -1359,6 +1367,7 @@ export function ExpeditionView({
     function showStagePrompt(message) {
         if (promptTimeout) clearTimeout(promptTimeout);
         stagePrompt.textContent = message;
+        applyResponsiveLayout(); // en móvil un aviso largo ocupa varias líneas y empuja los botones
         if (visualSettings.hud !== 'hidden') {
             stagePrompt.style.opacity = '1';
             stagePrompt.style.transform = 'translateX(-50%) translateY(0)';
@@ -1544,9 +1553,9 @@ export function ExpeditionView({
         const key = event.key.toLowerCase();
         const actions = {
             ' ': () => !pauseButton.disabled && pauseButton.click(),
-            '+': () => running && changeIntensity((controller.getAssistState?.().intensity || 100) + 5),
-            '=': () => running && changeIntensity((controller.getAssistState?.().intensity || 100) + 5),
-            '-': () => running && changeIntensity((controller.getAssistState?.().intensity || 100) - 5),
+            '+': () => nudgeIntensity(5),
+            '=': () => nudgeIntensity(5),
+            '-': () => nudgeIntensity(-5),
             e: () => running && toggleErg(!(controller.getAssistState?.().ergEnabled ?? true)),
             m: () => soundButton.click(),
             c: () => cameraButton.click(),
@@ -1558,6 +1567,35 @@ export function ExpeditionView({
         revealChrome();
     };
     document.addEventListener('keydown', handleKeydown);
+
+    // Mandos Zwift Play: lo mismo sin soltar el manillar. La voz confirma, para no tener que mirar.
+    const pads = state.zwiftPlayManager;
+    const padIntensity = (delta) => {
+        const applied = nudgeIntensity(delta);
+        if (applied !== null) voice.say(`Intensidad ${applied} por ciento.`);
+    };
+    const padControls = createPadControls({
+        choosing: () => Boolean(activeDecision),
+        actions: {
+            up: () => padIntensity(5),
+            down: () => padIntensity(-5),
+            pause: () => !pauseButton.disabled && togglePause(),
+            extend: () => extendBlock(60),
+            skipHint: () => controller?.state === SESSION_STATE.RUNNING && showStagePrompt('Mantén A para saltar el bloque'),
+            skip: skipBlock,
+            route: (index) => decisionButtons.children[index]?.click(),
+        },
+    });
+    if (pads) pads.onButton = padControls.handle;
+    let padCount = pads?.sessions.length || 0;
+    const unsubscribePads = pads && subscribeToState?.(() => {
+        const count = pads.sessions.length;
+        if (count === padCount) return;
+        padControls.reset();
+        if (count > padCount) showStagePrompt(PAD_HELP);
+        else if (pads.lost.size) showStagePrompt('Mando desconectado · reconectando');
+        padCount = count;
+    });
     resumeBig.addEventListener('click', togglePause);
     finishButton.addEventListener('click', () => {
         if (finishButton.dataset.confirmFinish === 'true') {
@@ -1637,6 +1675,9 @@ export function ExpeditionView({
     container.cleanup = () => {
         viewClosed = true;
         document.removeEventListener('keydown', handleKeydown);
+        unsubscribePads?.();
+        padControls.reset();
+        if (pads?.onButton === padControls.handle) pads.onButton = null; // otra vista puede haberlos tomado ya
         container.removeEventListener('pointermove', revealChrome);
         container.removeEventListener('pointerdown', revealChrome);
         clearTimeout(chromeTimer);

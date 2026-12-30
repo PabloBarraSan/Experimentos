@@ -3,6 +3,7 @@
  * Reúne lo que hace falta para empezar: resumen de la sesión, rodillo, pulsómetro y ajustes.
  */
 
+import { ZWIFT_PLAY_STATE } from '../bluetooth/zwiftPlay.js';
 import { colors } from '../utils/theme.js';
 import { createElement, div, button, icon, formatTime } from '../utils/dom.js';
 import { CadenceGearPicker } from '../components/CadenceGearPicker.js';
@@ -17,7 +18,7 @@ import './home.css';
 const FRESH_MS = 3000;
 
 // Último fallo de conexión por dispositivo. Sobrevive a los re-renders que provoca Bluetooth.
-const connectMessages = { trainer: '', heart: '' };
+const connectMessages = { trainer: '', heart: '', pads: '' };
 
 function connectFailureMessage(error) {
     if (error?.name === 'NotFoundError') {
@@ -271,6 +272,44 @@ export function PrepareView(state) {
         ],
     });
 
+    // Mandos: opcionales, se vinculan de uno en uno.
+    const pads = isFreeTraining ? null : state.zwiftPlayManager;
+    const padCount = pads?.sessions.length || 0;
+    const padsConnecting = state.zwiftPlayState === ZWIFT_PLAY_STATE.CONNECTING;
+    const idlePadsText = padCount ? 'Intensidad, pausa y saltar bloque sin soltar el manillar'
+        : padsConnecting ? 'Conectando…'
+            : pads?.lost.size ? 'Reconectando… enciéndelos si se han apagado' : 'Opcional · Zwift Play';
+    const connectPads = async () => {
+        if (padsConnecting) return;
+        showConnectMessage('pads', '');
+        try {
+            await pads.connect();
+        } catch (error) {
+            console.warn('No se pudo conectar el mando:', error.message);
+            showConnectMessage('pads', connectFailureMessage(error));
+        }
+    };
+    const padsCard = pads ? div({
+        attrs: { class: `hp-card hp-device${padCount ? ' is-connected' : ''}` },
+        children: [
+            div({ attrs: { class: 'hp-device-head' }, children: [
+                div({ attrs: { class: 'hp-device-icon' }, children: [icon('game', 20, padCount ? colors.accent : 'rgba(255,255,255,.5)')] }),
+                div({ attrs: { class: 'hp-device-title' }, children: [
+                    createElement('strong', { text: padCount ? `Mandos · ${padCount} de 2` : 'Mandos' }),
+                    createElement('span', {
+                        text: connectMessages.pads || idlePadsText,
+                        attrs: { class: 'hp-status', 'data-prep-msg': 'pads', 'data-idle': idlePadsText, ...(connectMessages.pads ? { 'data-quality': 'stale' } : {}) },
+                    }),
+                ] }),
+                button({
+                    text: padCount > 1 ? 'Desconectar' : (padCount ? 'Añadir el otro' : 'Conectar'),
+                    attrs: { type: 'button', class: 'hp-btn', 'aria-busy': padsConnecting ? 'true' : 'false' },
+                    events: { click: () => (padCount > 1 ? pads.disconnect() : connectPads()) },
+                }),
+            ] }),
+        ],
+    }) : null;
+
     // --- Acción principal ---
     const ctaLabel = createElement('span');
     const cta = button({
@@ -325,6 +364,7 @@ export function PrepareView(state) {
                 createElement('h2', { text: 'Equipo' }),
                 trainerCard,
                 heartCard,
+                padsCard,
                 settingsCard,
             ] }),
         ] }),

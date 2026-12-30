@@ -399,7 +399,7 @@ export function SettingsView({ state, onSave }) {
     trainerSection.appendChild(trainerFields);
     container.appendChild(trainerSection);
 
-    // === Sección: Mando Zwift Play (para modo juego) ===
+    // === Sección: mandos Zwift Play (expedición y modo juego) ===
     if (state.zwiftPlayManager) {
         const zwiftSection = div({ className: 'settings-card', styles: sectionStyles });
         zwiftSection.appendChild(div({
@@ -424,7 +424,7 @@ export function SettingsView({ state, onSave }) {
                 }));
             } else if (count === 1) {
                 zwiftRow.appendChild(createElement('span', {
-                    text: '— Vincula el otro mando (flechas o botones) para usar ambos en el juego.',
+                    text: '— Vincula el otro mando (flechas o botones) para usar los dos.',
                     styles: { fontSize: typography.sizes.sm, color: colors.textMuted },
                 }));
             }
@@ -501,7 +501,7 @@ export function SettingsView({ state, onSave }) {
                 styles: { marginTop: spacing.sm, display: 'flex', flexDirection: 'column', gap: spacing.xs },
                 children: [
                     createElement('span', {
-                        text: 'Puedes usar los dos mandos (uno con flechas, otro con botones): vincula primero uno, luego el otro con «Conectar segundo mando». En el juego ambos funcionan igual.',
+                        text: 'Puedes usar los dos mandos (uno con flechas, otro con botones): vincula primero uno, luego el otro con «Conectar segundo mando». En el juego ambos funcionan igual. En la expedición: laterales, intensidad; B, pausa; mantén A, saltar bloque; Y, un minuto más.',
                         styles: { fontSize: typography.sizes.xs, color: colors.textMuted },
                     }),
                     createElement('span', {
