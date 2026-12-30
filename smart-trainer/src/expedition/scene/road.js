@@ -11,7 +11,7 @@ export const ASPHALT_WIDTH = 5.9;
 // separación entre filas en metros. `columnColors` da un color por columna del
 // perfil (el material debe usar vertexColors) y `heightJitter(columna, metros)`
 // suma metros de altura, para que un borde no sea una línea recta.
-export function createProfileRibbon(curve, { profile, material, tileMeters, lift = 0, uSpan = null, tRange = [0, 1], segmentLength = 1.4, columnColors = null, heightJitter = null }) {
+export function createProfileRibbon(curve, { profile, material, tileMeters, lift = 0, uSpan = null, tRange = [0, 1], segmentLength = 1.4, columnColors = null, heightJitter = null, omit = null }) {
     const length = curve.getLength();
     const [t0, t1] = tRange;
     const segments = Math.max(1, Math.ceil(((t1 - t0) * length) / segmentLength));
@@ -41,7 +41,7 @@ export function createProfileRibbon(curve, { profile, material, tileMeters, lift
             if (colors) colors.set(columnColors[column], index * 3);
             uvs.set([(offset - minOffset) / span, (t * length) / tileMeters], index * 2);
         }
-        if (row < segments) {
+        if (row < segments && !omit?.(t + (t1-t0)/(2*segments))) {
             for (let column = 0; column < columns - 1; column += 1) {
                 const a = row * columns + column;
                 const b = a + columns;

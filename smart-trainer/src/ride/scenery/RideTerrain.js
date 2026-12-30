@@ -358,6 +358,7 @@ export class RideTerrain {
             const rise = smoothstep(ROAD_CORRIDOR + 4, 110, q.distance);
             this.fieldHeight += this.sideRelief * rise * (swing > 0 ? swing : swing * 0.55);
         }
+        this.reserve?.(this, x, z);
     }
 
     colorAt(x, relHeight, z, slope, distance) {

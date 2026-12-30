@@ -1,3 +1,4 @@
+import { createLife } from './scene/life.js';
 import * as THREE from 'three';
 import { seeded, smoothstep, valueNoise } from './scene/noise.js';
 import { createSky } from './scene/sky.js';
@@ -303,6 +304,8 @@ class ExpeditionRenderer3D {
         });
         this.world.add(this.beacon.object);
         this.worldDisposers.push(() => this.beacon.dispose());
+        this.life = createLife(this);
+        this.worldDisposers.push(() => this.life.dispose());
         this.startProps = [];
         this.worldDisposers.push(() => this.disposeStartProps());
         this.seriesGate = null;
@@ -348,6 +351,7 @@ class ExpeditionRenderer3D {
         this.series = workoutSeries(plan.blocks, this.ftp, this.powerScale);
 
         const incremental = changedFrom !== null;
+        this.life.reset();
         this.terrain.setRoute(this.route.threePoints, { incremental });
         if (incremental) {
             this.decor.updateCurve({ curve: this.routeCurve, length: this.route.curveLength }, this.route.distanceToMeters(changedFrom));
@@ -428,9 +432,11 @@ class ExpeditionRenderer3D {
         if (!(t1 > t0)) return null;
         const tRange = [t0, t1];
         const half = ASPHALT_WIDTH / 2;
+        const bridges = this.life.sites.filter(site=>site.river).map(site=>this.route.distanceToU(site.d));
+        const omit = t => bridges.some(center=>Math.abs(center-t)*length < 18);
         const shoulder = createProfileRibbon(this.routeCurve, {
             profile: [[-6, -0.835], [-4.6, -0.5], [-half - 0.15, -0.09], [half + 0.15, -0.09], [4.6, -0.5], [6, -0.835]],
-            material: this.shoulderMaterial,
+            material: this.shoulderMaterial, omit,
             tileMeters: 4,
             uSpan: 3.8,
             tRange,
@@ -448,7 +454,7 @@ class ExpeditionRenderer3D {
             tRange,
             segmentLength: 1.4,
         });
-        const posts = createRoadPosts({ curve: this.routeCurve, tRange });
+        const posts = createRoadPosts({ curve: this.routeCurve, tRange, omit });
         this.world.add(shoulder, road, posts.object);
         return { meshes: [shoulder, road], posts };
     }
@@ -1161,6 +1167,7 @@ class ExpeditionRenderer3D {
 
         this.updateScenery(position);
         this.updateSeriesGate(delta);
+        this.life.update();
         this.beacon.update(this.elapsed, delta);
         this.skyDome.material.uniforms.time.value = this.elapsed;
         this.skyDome.position.copy(this.camera.position);

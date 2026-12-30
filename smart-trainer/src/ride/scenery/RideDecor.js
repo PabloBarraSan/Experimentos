@@ -319,7 +319,7 @@ export class RideDecor {
             const x = this.tmpPoint.x - (this.tmpTangent.z / norm) * side * offset;
             const z = this.tmpPoint.z + (this.tmpTangent.x / norm) * side * offset;
             terrain.field(x, z);
-            if (terrain.fieldDistance < offset * 0.7) return null;
+            if (terrain.reserved || terrain.fieldDistance < offset * 0.7) return null;
             const y = terrain.fieldHeight;
             if (maxSlope < 1) {
                 const gx = (terrain.heightAt(x + 2, z) - y) / 2;
