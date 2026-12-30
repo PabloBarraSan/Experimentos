@@ -238,14 +238,6 @@ export async function mapSessions(pick) {
 }
 
 /**
- * Obtener sesiones recientes (últimas N)
- */
-export async function getRecentSessions(limit = 10) {
-    const all = await getAllSessions();
-    return all.slice(0, limit);
-}
-
-/**
  * Sesiones completadas de una ruta (solo metadatos), más recientes primero
  * @returns {Promise<Array<{id, date, duration, totalDistance, avgPower}>>}
  */
@@ -484,112 +476,6 @@ export async function getSavedWorkouts() {
         request.onsuccess = () => resolve(request.result || []);
         request.onerror = () => reject(request.error);
     });
-}
-
-/**
- * Obtener estadísticas totales del usuario
- */
-export async function getTotalStats() {
-    const sessions = await getAllSessions();
-    const completedSessions = sessions.filter(s => s.status === 'completed' && s.metrics);
-    
-    if (completedSessions.length === 0) {
-        return {
-            totalSessions: 0,
-            totalDuration: 0,
-            totalDistance: 0,
-            totalCalories: 0,
-            totalTSS: 0,
-            avgPower: 0,
-            maxPower: 0,
-        };
-    }
-    
-    const stats = completedSessions.reduce((acc, session) => {
-        acc.totalDuration += session.duration || 0;
-        acc.totalDistance += session.metrics?.distance || 0;
-        acc.totalCalories += session.metrics?.energy?.calories || 0;
-        acc.totalTSS += session.metrics?.intensity?.tss || 0;
-        acc.avgPowerSum += (session.metrics?.power?.avg || 0) * (session.duration || 0);
-        acc.maxPower = Math.max(acc.maxPower, session.metrics?.power?.max || 0);
-        return acc;
-    }, {
-        totalDuration: 0,
-        totalDistance: 0,
-        totalCalories: 0,
-        totalTSS: 0,
-        avgPowerSum: 0,
-        maxPower: 0,
-    });
-    
-    return {
-        totalSessions: completedSessions.length,
-        totalDuration: Math.round(stats.totalDuration),
-        totalDurationFormatted: formatDuration(stats.totalDuration),
-        totalDistance: Math.round(stats.totalDistance),
-        totalCalories: Math.round(stats.totalCalories),
-        totalTSS: Math.round(stats.totalTSS),
-        avgPower: stats.totalDuration > 0 
-            ? Math.round(stats.avgPowerSum / stats.totalDuration)
-            : 0,
-        maxPower: stats.maxPower,
-    };
-}
-
-/**
- * Obtener estadísticas por período
- */
-export async function getStatsByPeriod(period = 'week') {
-    const sessions = await getAllSessions();
-    const now = new Date();
-    let startDate;
-    
-    switch (period) {
-        case 'day':
-            startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-            break;
-        case 'week':
-            const dayOfWeek = now.getDay();
-            startDate = new Date(now);
-            startDate.setDate(now.getDate() - dayOfWeek);
-            startDate.setHours(0, 0, 0, 0);
-            break;
-        case 'month':
-            startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-            break;
-        case 'year':
-            startDate = new Date(now.getFullYear(), 0, 1);
-            break;
-        default:
-            startDate = new Date(0);
-    }
-    
-    const periodSessions = sessions.filter(s => 
-        s.status === 'completed' && 
-        new Date(s.date) >= startDate
-    );
-    
-    const tssPerDay = {};
-    periodSessions.forEach(s => {
-        const day = new Date(s.date).toDateString();
-        tssPerDay[day] = (tssPerDay[day] || 0) + (s.metrics?.intensity?.tss || 0);
-    });
-    
-    return {
-        sessions: periodSessions.length,
-        totalTSS: periodSessions.reduce((sum, s) => sum + (s.metrics?.intensity?.tss || 0), 0),
-        totalDuration: periodSessions.reduce((sum, s) => sum + (s.duration || 0), 0),
-        tssPerDay,
-    };
-}
-
-/**
- * Exportar sesión a formato .fit (simplificado)
- * Nota: El formato FIT real es binario y complejo. Esto es una versión simplificada.
- */
-export function exportToFIT(session) {
-    void session;
-    throw new Error('La exportación FIT aún no está disponible. Usa TCX o CSV.');
 }
 
 /**
@@ -889,14 +775,4 @@ function normalizeSession(session) {
         adherence: session.adherence || null,
         gameResult: session.gameResult || null,
     };
-}
-
-function formatDuration(seconds) {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    
-    if (hours > 0) {
-        return `${hours}h ${minutes}m`;
-    }
-    return `${minutes}m`;
 }

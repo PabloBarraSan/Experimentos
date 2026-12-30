@@ -10,7 +10,7 @@ import { saveSessionFeedback } from '../storage/sessions.js';
 import { hasOnlyDemoData } from '../game/RivalService.js';
 import { isSyncConnected, pushSession, waitForSessionUpload } from '../sync/TrainingAppSync.js';
 
-const LIMITERS = [
+export const LIMITERS = [
     { id: 'legs', label: 'Piernas' },
     { id: 'breathing', label: 'Respiración' },
     { id: 'fatigue', label: 'Cansancio general' },

@@ -207,6 +207,13 @@ function configureWorkout(workout, preferredDuration = null) {
     AppState.selectedWorkout = buildWorkoutForDuration(template, durationMinutes) || template;
 }
 
+/** Entreno con el que se hizo una sesión y su duración («umbral--70m» son 70 min de «umbral»); null si ya no existe. */
+function findWorkout(workoutId) {
+    const variant = workoutId?.match(/^(.*)--(\d+)m$/);
+    const template = [...getAllPresets(), getCachedPlanWorkout()].find((workout) => workout && workout.id === (variant?.[1] || workoutId));
+    return template ? { template, minutes: Number(variant?.[2]) || null } : null;
+}
+
 /**
  * Navegar a una vista
  * @param {string} viewName - Nombre de la vista
@@ -480,53 +487,23 @@ function renderCurrentView() {
         case 'history': {
             cleanupFullscreenViews();
             const historyWrapper = div({
-                styles: {
-                    flex: '1',
-                    minHeight: 0,
-                    overflow: 'auto',
-                    display: 'flex',
-                    flexDirection: 'column',
-                },
+                styles: { flex: '1', minHeight: 0, overflow: 'auto' },
                 attrs: { 'data-view': 'history' },
             });
-            const loader = div({
-                styles: {
-                    flex: '1',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: spacing.xxl,
+            historyWrapper.appendChild(HistoryView({
+                onBack: () => navigateTo('home'),
+                onStart: () => navigateTo('workouts'),
+                repeatAction: (workoutId) => {
+                    const found = findWorkout(workoutId);
+                    return found && (() => {
+                        AppState.recoveredSession = null;
+                        configureWorkout(found.template, found.minutes);
+                        AppState.prepareTarget = 'expedition';
+                        navigateTo('prepare');
+                    });
                 },
-                children: [
-                    div({
-                        styles: {
-                            width: '32px',
-                            height: '32px',
-                            border: `3px solid ${colors.border}`,
-                            borderTopColor: colors.primary,
-                            borderRadius: '50%',
-                            animation: 'spin 1s linear infinite',
-                        },
-                    }),
-                ],
-            });
-            historyWrapper.appendChild(loader);
+            }));
             container.appendChild(historyWrapper);
-            HistoryView({ state: AppState, onBack: () => navigateTo('home') })
-                .then((viewEl) => {
-                    loader.remove();
-                    historyWrapper.appendChild(viewEl);
-                })
-                .catch((err) => {
-                    console.error('Error cargando historial:', err);
-                    loader.remove();
-                    historyWrapper.appendChild(
-                        createElement('p', {
-                            text: 'Error al cargar el historial. Vuelve a intentarlo.',
-                            styles: { color: colors.error, padding: spacing.lg, textAlign: 'center' },
-                        })
-                    );
-                });
             break;
         }
 
@@ -640,14 +617,12 @@ async function init() {
     await saveProgress(AppState.progress).catch(() => null);
     AppState.recoveredSession = await getActiveSession().catch(() => null);
     if (AppState.recoveredSession) {
-        const variant = AppState.recoveredSession.workoutId?.match(/^(.*)--(\d+)m$/);
-        const workoutId = variant?.[1] || AppState.recoveredSession.workoutId;
+        const { workoutId, missionId } = AppState.recoveredSession;
         const presets = [...getAllPresets(), getCachedPlanWorkout()].filter(Boolean);
-        const template = presets.find((workout) => workout.id === workoutId)
-            || presets.find((workout) => AppState.recoveredSession.missionId && workout.missionId === AppState.recoveredSession.missionId)
-            || null;
+        const found = findWorkout(workoutId);
+        const template = found?.template || presets.find((workout) => missionId && workout.missionId === missionId) || null;
         if (template) {
-            configureWorkout(template, Number(variant?.[2]) || null);
+            configureWorkout(template, found?.minutes);
             AppState.selectedMission = presets.find((workout) => workout.mission?.id === AppState.recoveredSession.missionId)?.mission
                 || template.mission
                 || presets.find((workout) => workout.mission)?.mission
