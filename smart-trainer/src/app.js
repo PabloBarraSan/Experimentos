@@ -250,6 +250,38 @@ export function navigateToRide() {
 }
 
 /**
+ * Pantallas que siguen en marcha durante un corte de Bluetooth: volver a montarlas perdería la sesión,
+ * la salida o la partida. Leen el estado por su cuenta.
+ */
+const KEEP_MOUNTED_VIEWS = new Set(['expedition', 'diagnostics', 'probe', 'cyclist', 'ride', 'game']);
+
+function renderAfterConnectionChange() {
+    syncReconnectNotice();
+    if (!KEEP_MOUNTED_VIEWS.has(AppState.currentView)) renderApp();
+}
+
+/** Aviso para las pantallas que no tienen el suyo (la expedición sí). */
+function syncReconnectNotice() {
+    const visible = AppState.connectionState === CONNECTION_STATE.RECONNECTING && ['ride', 'game', 'training'].includes(AppState.currentView);
+    let notice = document.getElementById('reconnect-notice');
+    if (!visible) {
+        notice?.remove();
+        return;
+    }
+    if (notice) return;
+    notice = div({
+        attrs: { id: 'reconnect-notice', role: 'status' },
+        styles: {
+            position: 'fixed', top: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: '10001',
+            padding: `${spacing.sm} ${spacing.lg}`, borderRadius: borderRadius.md, backgroundColor: 'rgba(26,26,26,0.95)',
+            color: colors.text, fontWeight: typography.weights.medium, pointerEvents: 'none',
+        },
+        children: [createElement('span', { text: 'Reconectando rodillo…' })],
+    });
+    document.body.appendChild(notice);
+}
+
+/**
  * Renderizar vista actual
  */
 function renderCurrentView() {
@@ -553,6 +585,7 @@ function renderApp() {
     });
     
     render(appContainer, app);
+    syncReconnectNotice();
 }
 
 /**
@@ -630,12 +663,16 @@ async function init() {
     AppState.bluetoothManager = new BluetoothManager({
         onStateChange: (state) => {
             AppState.connectionState = state;
+            if (state === CONNECTION_STATE.RECONNECTING) {
+                // Sin esto la última lectura se queda fija y la salida seguiría avanzando sola.
+                Object.assign(AppState.liveData, { power: 0, cadence: 0, speed: 0 });
+            }
             logActiveSessionEvent('app.bluetooth.state', { state, view: AppState.currentView });
             notify();
             // Re-renderizar aquí destruye el SessionController de la expedición
             // justo cuando BLE entra en RECONNECTING. La vista de expedición
             // recibe el cambio mediante subscribe() y conserva el borrador.
-            if (!['expedition', 'diagnostics', 'probe', 'cyclist'].includes(AppState.currentView)) renderApp();
+            renderAfterConnectionChange();
         },
         onDeviceConnected: (deviceName) => {
             logActiveSessionEvent('app.bluetooth.connected', { deviceName });
@@ -683,7 +720,7 @@ async function init() {
         onStateChange: (state) => {
             AppState.hrConnectionState = state;
             notify();
-            if (!['expedition', 'probe', 'cyclist'].includes(AppState.currentView)) renderApp();
+            renderAfterConnectionChange();
         },
         onDeviceConnected: (deviceName, sensorLocation) => {
             AppState.hrDeviceName = deviceName;
@@ -713,7 +750,7 @@ async function init() {
     AppState.zwiftPlayManager.onStateChange = (state) => {
         AppState.zwiftPlayState = state;
         notify();
-        if (!['expedition', 'probe', 'cyclist'].includes(AppState.currentView)) renderApp();
+        renderAfterConnectionChange();
     };
 
     // Cargar configuración guardada
@@ -725,6 +762,7 @@ async function init() {
     startAutoReconnect([
         { manager: AppState.bluetoothManager, disconnected: CONNECTION_STATE.DISCONNECTED },
         { manager: AppState.heartRateManager, disconnected: HR_CONNECTION_STATE.DISCONNECTED },
+        { manager: AppState.zwiftPlayManager, disconnected: ZWIFT_PLAY_STATE.DISCONNECTED },
     ]);
     
     renderApp();
@@ -732,7 +770,9 @@ async function init() {
     subscribe(() => {});
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState !== 'visible') return;
+        AppState.bluetoothManager?.retryNow();
         AppState.heartRateManager?.retryNow();
+        AppState.zwiftPlayManager?.retryNow();
         if (!AppState.session.isActive || !AppState.session.startTime) return;
         const now = Date.now();
         const pauseDuration = AppState.session.pauseDuration || 0;

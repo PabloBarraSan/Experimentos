@@ -88,6 +88,7 @@ export function PrepareView(state) {
     const isConnected = connectionState === CONNECTION_STATE.CONNECTED;
     const isHRConnected = hrState === HR_CONNECTION_STATE.CONNECTED;
     const trainerBusy = BUSY_STATES.includes(connectionState);
+    const trainerReconnecting = connectionState === CONNECTION_STATE.RECONNECTING;
     const hrBusy = [HR_CONNECTION_STATE.SCANNING, HR_CONNECTION_STATE.CONNECTING, HR_CONNECTION_STATE.RECONNECTING].includes(hrState);
 
     const totalDuration = Math.max(1, workout?.stats?.totalDuration || 1);
@@ -101,7 +102,8 @@ export function PrepareView(state) {
     // "Conectar" abre siempre el selector de Bluetooth dentro del clic (el navegador lo exige).
     // Reconectar en silencio al último rodillo es una acción aparte: puede tardar y gastar el gesto del usuario.
     const connectTrainer = async ({ silent = false } = {}) => {
-        if (!bluetoothSupport.supported || trainerBusy || !state.bluetoothManager) return;
+        // Reconectando, el clic deja de esperar al rodillo anterior y abre el selector.
+        if (!bluetoothSupport.supported || (trainerBusy && !trainerReconnecting) || !state.bluetoothManager) return;
         showConnectMessage('trainer', '');
         try {
             if (silent) {
@@ -225,9 +227,9 @@ export function PrepareView(state) {
                     ? button({ text: 'Cambiar', attrs: { type: 'button', class: 'hp-btn' }, events: { click: () => connectTrainer() } })
                     : (bluetoothSupport.supported
                         ? button({
-                            text: trainerBusy ? connectionMessage(connectionState) : 'Conectar',
+                            text: trainerReconnecting ? 'Elegir otro' : (trainerBusy ? connectionMessage(connectionState) : 'Conectar'),
                             attrs: { type: 'button', class: 'hp-btn hp-btn--ember', 'aria-busy': trainerBusy ? 'true' : 'false' },
-                            styles: { opacity: trainerBusy ? .6 : 1, cursor: trainerBusy ? 'wait' : 'pointer' },
+                            styles: { opacity: trainerBusy && !trainerReconnecting ? .6 : 1, cursor: trainerBusy && !trainerReconnecting ? 'wait' : 'pointer' },
                             events: { click: () => connectTrainer() },
                         })
                         : null),

@@ -77,8 +77,77 @@ async function rideDemo(context, label, { leave = false } = {}) {
   await page.close();
 }
 
+// Rodillo Bluetooth simulado, ya vinculado: la app lo conecta sola al abrir. `trainer.drop()` lo corta y `trainer.back()` lo devuelve.
+function installFakeTrainer() {
+  const uuid = (value) => (typeof value === 'number' ? value : parseInt(String(value).slice(4, 8), 16));
+  const chars = new Map();
+  const makeChar = (id) => {
+    const target = new EventTarget();
+    const notify = (bytes) => {
+      Object.defineProperty(target, 'value', { value: new DataView(new Uint8Array(bytes).buffer), configurable: true });
+      target.dispatchEvent(new Event('characteristicvaluechanged'));
+    };
+    return Object.assign(target, {
+      notify,
+      startNotifications: async () => {},
+      readValue: async () => new DataView(new ArrayBuffer(8)),
+      writeValue: async (data) => { if (id === 0x2AD9) setTimeout(() => notify([0x80, new Uint8Array(data.buffer || data)[0], 1]), 5); },
+    });
+  };
+  const device = new EventTarget();
+  let reachable = true;
+  const gatt = {
+    connected: false,
+    connect: async () => {
+      if (!reachable) throw Object.assign(new Error('Fuera de alcance'), { name: 'NetworkError' });
+      gatt.connected = true;
+      return { getPrimaryService: async () => ({ getCharacteristic: async (value) => {
+        const id = uuid(value);
+        if (!chars.has(id)) chars.set(id, makeChar(id));
+        return chars.get(id);
+      } }) };
+    },
+    disconnect: () => { gatt.connected = false; },
+  };
+  Object.assign(device, { id: 'fake', name: 'Rodillo simulado', gatt });
+  // Velocidad 28 km/h, cadencia 85 rpm, potencia 180 W.
+  setInterval(() => { if (gatt.connected) chars.get(0x2AD2)?.notify([0x44, 0, 0xF0, 0x0A, 170, 0, 180, 0]); }, 250);
+  Object.defineProperty(navigator, 'bluetooth', { value: { getDevices: async () => [device] } });
+  localStorage.setItem('bt_last_device', JSON.stringify({ id: 'fake', name: 'Rodillo simulado' }));
+  window.trainer = {
+    drop: () => { reachable = false; gatt.connected = false; device.dispatchEvent(new Event('gattserverdisconnected')); },
+    back: () => { reachable = true; },
+    connected: () => gatt.connected,
+  };
+}
+
+async function trainerCut(view, selector) {
+  const label = `corte del rodillo en ${view}`;
+  const context = await browser.newContext({ serviceWorkers: 'allow' });
+  await context.addInitScript(installFakeTrainer);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(`${url}#/${view}`);
+    await page.waitForSelector(selector);
+    await page.waitForTimeout(3500); // La conexión automática sale a los 1,5 s.
+    await page.evaluate((css) => { document.querySelector(css).dataset.original = 'si'; window.trainer.drop(); }, selector);
+    await page.waitForSelector('#reconnect-notice', { timeout: 2000 });
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => window.trainer.back());
+    await page.waitForSelector('#reconnect-notice', { state: 'detached', timeout: 12000 });
+    if (!(await page.evaluate(() => window.trainer.connected()))) errors.push('el rodillo no ha vuelto a conectarse');
+    if (!(await page.locator(`${selector}[data-original=si]`).count())) errors.push('la pantalla se ha vuelto a montar: se pierde la salida');
+  } catch (error) { errors.push(error.message.split('\n')[0]); }
+  console.log(`${errors.length ? 'MAL ' : 'bien'} ${label}${errors.length ? ` · ${errors[0].slice(0, 200)}` : ''}`);
+  if (errors.length) failures.push(label);
+  await context.close();
+}
+
 const slow = await browser.newContext({ serviceWorkers: 'allow' });
 await slow.route(/\.glb/, (route) => new Promise((resolve) => setTimeout(resolve, 6000)).then(() => route.continue()).catch(() => {}));
+await Promise.all([trainerCut('ride', '[data-ride-view]'), trainerCut('game', '[data-game-view]')]);
 await Promise.all([rideDemo(normal, 'expedición en demo'), rideDemo(slow, 'salir de la expedición mientras carga', { leave: true })]);
 
 await normal.setOffline(true);

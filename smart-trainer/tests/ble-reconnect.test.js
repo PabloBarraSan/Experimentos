@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reconnectWithBackoff } from '../src/bluetooth/reconnect.js';
 import { HeartRateManager, HR_CONNECTION_STATE } from '../src/bluetooth/heartRate.js';
 import { BluetoothManager, CONNECTION_STATE } from '../src/bluetooth/scanner.js';
+import { ZwiftPlayManager, ZWIFT_PLAY_STATE } from '../src/bluetooth/zwiftPlay.js';
 import { SessionController, SESSION_STATE } from '../src/session/SessionController.js';
 
 const noWait = () => Promise.resolve();
@@ -311,16 +312,221 @@ describe('BluetoothManager (rodillo): reconexión', () => {
         vi.restoreAllMocks();
     });
 
-    it('al agotar los intentos avisa una vez y ofrece reconexión manual', async () => {
-        const { manager, device, states, callbacks } = trainerManager();
+    async function connectedTrainer() {
+        const context = trainerManager();
+        const { CommandQueue } = await import('../src/bluetooth/commands.js');
+        vi.spyOn(CommandQueue.prototype, 'requestControl').mockResolvedValue();
+        vi.spyOn(CommandQueue.prototype, 'start').mockResolvedValue();
+        await context.manager.connect();
+        context.manager.probeRetryMs = 0;
+        context.states.length = 0;
+        return context;
+    }
+    const FEATURE = 0x2ACC;
+    afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+    it('no se rinde: ofrece el botón a los 5 intentos y reconecta solo cuando el rodillo vuelve', async () => {
+        const { manager, device, states, callbacks } = await connectedTrainer();
         device.outOfRange = true;
-        await device.drop();
-        expect(device.gatt.connect).toHaveBeenCalledTimes(3);
-        expect(states.at(-1)).toBe(CONNECTION_STATE.DISCONNECTED);
-        expect(states.filter((state) => state === CONNECTION_STATE.DISCONNECTED)).toHaveLength(1);
+        const loop = device.drop();
+        await vi.waitFor(() => expect(device.gatt.connect.mock.calls.length).toBeGreaterThan(40));
+        expect(manager.state).toBe(CONNECTION_STATE.RECONNECTING);
         expect(manager.needsManualReconnect).toBe(true);
-        expect(callbacks.onDeviceDisconnected).toHaveBeenCalledTimes(1);
-        expect(callbacks.onError).toHaveBeenCalledTimes(1);
+        device.outOfRange = false;
+        await loop;
+        expect(manager.state).toBe(CONNECTION_STATE.CONNECTED);
+        expect(manager.needsManualReconnect).toBe(false);
+        expect(states).not.toContain(CONNECTION_STATE.DISCONNECTED);
+        expect(callbacks.onDeviceDisconnected).not.toHaveBeenCalled();
+        expect(callbacks.onError).not.toHaveBeenCalled();
+        manager.disconnect();
+    });
+
+    it('callado pero vivo (parado sin pedalear): no corta la conexión', async () => {
+        const { manager, device } = await connectedTrainer();
+        const reads = device.chars.get(FEATURE).readValue;
+        reads.mockClear();
+        manager.silenceTimeoutMs = 5;
+        manager.armSilenceWatchdog();
+        await vi.waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(2)); // Vuelve a vigilar tras cada respuesta.
+        expect(manager.state).toBe(CONNECTION_STATE.CONNECTED);
+        expect(device.gatt.disconnect).not.toHaveBeenCalled();
+        manager.disconnect();
+    });
+
+    it('callado y sin contestar: reconecta aunque no llegue el evento de corte', async () => {
+        const { manager, device, states } = await connectedTrainer();
+        const { readValue } = device.chars.get(FEATURE);
+        readValue.mockRejectedValueOnce(new Error('GATT')).mockRejectedValueOnce(new Error('GATT'));
+        manager.silenceTimeoutMs = 5;
+        manager.armSilenceWatchdog();
+        await vi.waitFor(() => expect(states).toEqual([CONNECTION_STATE.RECONNECTING, CONNECTION_STATE.CONNECTED]));
+        manager.disconnect();
+    });
+
+    it('una lectura fallida suelta (coincide con un comando) no corta la conexión', async () => {
+        const { manager, device } = await connectedTrainer();
+        device.chars.get(FEATURE).readValue.mockRejectedValueOnce(new Error('GATT operation already in progress'));
+        await manager.handleSilence();
+        expect(manager.state).toBe(CONNECTION_STATE.CONNECTED);
+        expect(device.gatt.disconnect).not.toHaveBeenCalled();
+        manager.disconnect();
+    });
+
+    it('un intento abandonado que termina tarde no pisa la conexión buena', async () => {
+        const { manager, device } = await connectedTrainer();
+        let finishLate;
+        const good = device.gatt.connect.getMockImplementation();
+        device.gatt.connect.mockImplementationOnce(() => new Promise((resolve) => { finishLate = async () => resolve(await good()); }));
+        const abandoned = manager.connect({ reconnecting: true }).then(() => 'conectó', () => 'descartado');
+        await manager.connect({ reconnecting: true });
+        const queue = manager.commandQueue;
+        await finishLate();
+        expect(await abandoned).toBe('descartado');
+        expect(manager.commandQueue).toBe(queue);
+        expect(manager.state).toBe(CONNECTION_STATE.CONNECTED);
+        manager.disconnect();
+    });
+
+    it('con el selector abierto no reintenta, y al cancelarlo sigue esperando al rodillo', async () => {
+        const { manager, device } = await connectedTrainer();
+        device.outOfRange = true;
+        device.drop();
+        await vi.waitFor(() => expect(device.gatt.connect.mock.calls.length).toBeGreaterThan(3));
+        let closePicker;
+        vi.stubGlobal('location', { protocol: 'https:', hostname: 'rodillo' });
+        vi.stubGlobal('navigator', { bluetooth: {
+            requestDevice: () => new Promise((_, reject) => { closePicker = () => reject(Object.assign(new Error('cancelado'), { name: 'NotFoundError' })); }),
+        } });
+        const scan = manager.scan().catch((error) => error.name);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const calls = device.gatt.connect.mock.calls.length;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        expect(device.gatt.connect.mock.calls.length).toBe(calls);
+        device.outOfRange = false;
+        closePicker();
+        expect(await scan).toBe('NotFoundError');
+        await vi.waitFor(() => expect(manager.state).toBe(CONNECTION_STATE.CONNECTED));
+        manager.disconnect();
+    });
+
+    it('desconectar a mano durante los reintentos los detiene', async () => {
+        const { manager, device } = await connectedTrainer();
+        device.outOfRange = true;
+        const loop = device.drop();
+        await vi.waitFor(() => expect(device.gatt.connect.mock.calls.length).toBeGreaterThan(3));
+        manager.disconnect();
+        await loop;
+        const calls = device.gatt.connect.mock.calls.length;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(device.gatt.connect.mock.calls.length).toBe(calls);
+        expect(manager.state).toBe(CONNECTION_STATE.DISCONNECTED);
+    });
+});
+
+/** Mando falso que hace de verdad el intercambio de claves: contesta con su clave pública al «RideOn». */
+function fakePad(id) {
+    const device = fakeDevice();
+    Object.assign(device, { id, name: 'Zwift Play' });
+    const connect = device.gatt.connect.getMockImplementation();
+    device.gatt.connect.mockImplementation(async () => {
+        await connect();
+        const listeners = new Set();
+        const response = {
+            startNotifications: async () => {},
+            addEventListener: (_, fn) => listeners.add(fn),
+            removeEventListener: (_, fn) => listeners.delete(fn),
+        };
+        const control = {
+            writeValue: async () => {
+                const { publicKey } = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+                const raw = new Uint8Array(await crypto.subtle.exportKey('raw', publicKey)).slice(1);
+                const reply = new Uint8Array(72);
+                reply.set([0x52, 0x69, 0x64, 0x65, 0x4f, 0x6e, 1, 0]);
+                reply.set(raw, 8);
+                [...listeners].forEach((fn) => fn({ target: { value: new DataView(reply.buffer) } }));
+            },
+        };
+        const measurement = { startNotifications: async () => {}, addEventListener() {}, removeEventListener() {} };
+        const byPrefix = { '00000002': measurement, '00000003': control, '00000004': response };
+        return { getPrimaryService: async () => ({ getCharacteristic: async (uuid) => byPrefix[uuid.slice(0, 8)] }) };
+    });
+    return device;
+}
+
+describe('ZwiftPlayManager: reconexión', () => {
+    async function pairedPads(count) {
+        const pads = Array.from({ length: count }, (_, i) => fakePad(`pad-${i}`));
+        const queue = [...pads];
+        vi.stubGlobal('navigator', { bluetooth: { requestDevice: async () => queue.shift(), getDevices: async () => pads } });
+        const stored = new Map();
+        vi.stubGlobal('localStorage', { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) });
+        const manager = new ZwiftPlayManager();
+        manager.reconnectDelays = [0];
+        await manager.connect();
+        for (let i = 1; i < count; i++) await manager.connectSecond();
+        const states = [];
+        manager.onStateChange = (state) => states.push(state);
+        return { manager, pads, states };
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('un mando que se cae vuelve solo, por mucho que tarde', async () => {
+        const { manager, pads: [pad], states } = await pairedPads(1);
+        pad.outOfRange = true;
+        const loop = pad.drop();
+        expect(manager.state).toBe(ZWIFT_PLAY_STATE.RECONNECTING);
+        await vi.waitFor(() => expect(pad.gatt.connect.mock.calls.length).toBeGreaterThan(30));
+        pad.outOfRange = false;
+        await loop;
+        expect(states).toEqual([ZWIFT_PLAY_STATE.RECONNECTING, ZWIFT_PLAY_STATE.CONNECTED]);
+        expect(manager.sessions).toHaveLength(1);
+        expect(pad.listenerCount('gattserverdisconnected')).toBe(1);
+        // Y una segunda caída también se recupera.
+        await pad.drop();
+        expect(manager.isConnected()).toBe(true);
+    });
+
+    it('con dos mandos, el otro sigue funcionando mientras vuelve el caído', async () => {
+        const { manager, pads: [left], states } = await pairedPads(2);
+        left.outOfRange = true;
+        const loop = left.drop();
+        expect(manager.isConnected()).toBe(true);
+        expect(manager.sessions).toHaveLength(1);
+        expect(manager.lost.size).toBe(1);
+        left.outOfRange = false;
+        await loop;
+        expect(manager.sessions).toHaveLength(2);
+        expect(manager.lost.size).toBe(0);
+        expect(new Set(states)).toEqual(new Set([ZWIFT_PLAY_STATE.CONNECTED]));
+    });
+
+    it('desconectar a mano detiene los reintentos', async () => {
+        const { manager, pads: [pad] } = await pairedPads(1);
+        pad.outOfRange = true;
+        const loop = pad.drop();
+        await vi.waitFor(() => expect(pad.gatt.connect.mock.calls.length).toBeGreaterThan(3));
+        manager.disconnect();
+        pad.outOfRange = false;
+        await loop;
+        expect(manager.state).toBe(ZWIFT_PLAY_STATE.DISCONNECTED);
+        expect(manager.sessions).toHaveLength(0);
+    });
+
+    it('al volver a abrir la app conecta los mandos ya vinculados, sin selector', async () => {
+        const { pads } = await pairedPads(2);
+        const reopened = new ZwiftPlayManager();
+        expect(reopened.cachedDevice).not.toBeNull();
+        expect(await reopened.reconnectSilently()).not.toBeNull();
+        expect(reopened.sessions.map((session) => session.device)).toEqual(pads);
+        expect(reopened.state).toBe(ZWIFT_PLAY_STATE.CONNECTED);
+    });
+
+    it('cancelar el selector no deja el estado en «conectando»', async () => {
+        const { manager } = await pairedPads(1);
+        navigator.bluetooth.requestDevice = async () => { throw Object.assign(new Error('cancelado'), { name: 'NotFoundError' }); };
+        await expect(manager.connectSecond()).rejects.toThrow('cancelado');
+        expect(manager.state).toBe(ZWIFT_PLAY_STATE.CONNECTED);
     });
 });
 

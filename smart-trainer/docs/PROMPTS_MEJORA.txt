@@ -28,8 +28,9 @@ DEL VÍDEO Y LAS RESPUESTAS
 - Bucle de caos: npm run flujo. Doce pantallas con red normal y sin red, y cuatro con la primera descarga de cada modelo 3D cortada. El 30-dic
   sacó un fallo antiguo: recargar en «preparar» o en la expedición dejaba la pantalla en blanco (arreglado). También hace la expedición en
   demo, y la abandona a media carga: sin la guarda de ExpeditionView, la sesión arrancaba ya fuera de la pantalla.
-- Hermanos de un arreglo: del reintento sin rendirse del pulsómetro (e7ce596). El rodillo sí reintenta, pero se rinde a los ~2,5 min y no
-  detecta el corte que el navegador no avisa; los mandos Zwift Play no se reconectan solos. Sin tocar: hay que probarlo con los aparatos.
+- Hermanos de un arreglo: del reintento sin rendirse del pulsómetro (e7ce596). Ahora el rodillo y los Zwift Play tampoco se rinden, el
+  rodillo mudo se comprueba con una lectura antes de reconectar, y un corte ya no vuelve a montar «ride» ni el juego. Probado con
+  aparatos simulados (tests y npm run flujo); falta confirmarlo con los de verdad.
 
 PARA REPETIR
 [Relleno]  npx knip@5 --include files,exports,dependencies, con .claude/** ignorado. Falso positivo: src/pwa/sw-template.js (lo lee Vite).
