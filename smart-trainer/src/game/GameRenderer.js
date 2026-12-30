@@ -7,6 +7,11 @@ export const UI_STRIP_HEIGHT = 100; // Necesario para que el Engine calcule el s
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+// Con ?url Vite les pone hash en el nombre: un modelo cambiado llega también a quien tiene el viejo en la caché del service worker.
+import ciclistaUrl from './models/ciclista.glb?url';
+import monedaUrl from './models/moneda.glb?url';
+import barreraUrl from './models/barrera.glb?url';
+import farolaUrl from './models/farola.glb?url';
 import { getCurrentPowerZone, GAME_STATUS, LANE_WIDTH } from './GameState.js';
 
 // =============================================================================
@@ -74,7 +79,7 @@ export function createGameRenderer(canvas) {
     
     // A) CICLISTA
     let bikeModel = null;
-    loader.load('./assets/models/ciclista.glb', (gltf) => {
+    loader.load(ciclistaUrl, (gltf) => {
         bikeModel = gltf.scene;
         bikeModel.scale.set(1.5, 1.5, 1.5); 
         bikeModel.position.set(0, 0, 0);
@@ -88,7 +93,7 @@ export function createGameRenderer(canvas) {
 
     // B) MONEDA
     let coinTemplate = null;
-    loader.load('./assets/models/moneda.glb', (gltf) => {
+    loader.load(monedaUrl, (gltf) => {
         coinTemplate = gltf.scene;
         coinTemplate.scale.set(0.5, 0.5, 0.5);
         console.log("✅ Moneda cargada");
@@ -96,7 +101,7 @@ export function createGameRenderer(canvas) {
 
     // C) BARRERA (obstáculo) — escala grande y rojo neón
     let obstacleTemplate = null;
-    loader.load('./assets/models/barrera.glb', (gltf) => {
+    loader.load(barreraUrl, (gltf) => {
         obstacleTemplate = gltf.scene;
         obstacleTemplate.scale.set(5, 5, 5);
         obstacleTemplate.traverse((child) => {
@@ -114,7 +119,7 @@ export function createGameRenderer(canvas) {
 
     // D) FAROLAS (decoración, borde carretera)
     let streetlightTemplate = null;
-    loader.load('./assets/models/farola.glb', (gltf) => {
+    loader.load(farolaUrl, (gltf) => {
         streetlightTemplate = gltf.scene;
         streetlightTemplate.scale.set(2, 2, 2);
         streetlightTemplate.traverse((child) => {

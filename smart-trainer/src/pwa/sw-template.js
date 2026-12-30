@@ -13,6 +13,11 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((names) => Promise.all(names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name))))
+      // Los modelos del juego sin hash (69 MB) ya no se usan: se borran de quien los tenga guardados.
+      .then(() => caches.open(CACHE_NAME))
+      .then((cache) => cache.keys().then((requests) => Promise.all(
+        requests.filter((request) => new URL(request.url).pathname.includes('/assets/models/')).map((request) => cache.delete(request)),
+      )))
       .then(() => self.clients.claim()),
   );
 });

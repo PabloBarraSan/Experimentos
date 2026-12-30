@@ -9,12 +9,10 @@ function smartTrainerPwa() {
     async closeBundle() {
       const root = process.cwd();
       const dist = path.join(root, 'dist');
-      await mkdir(path.join(dist, 'assets', 'models'), { recursive: true });
       await Promise.all([
         cp(path.join(root, 'manifest.json'), path.join(dist, 'manifest.json')),
         cp(path.join(root, 'icon-192x192.png'), path.join(dist, 'icon-192x192.png')),
         cp(path.join(root, 'icon-512x512.png'), path.join(dist, 'icon-512x512.png')),
-        cp(path.join(root, 'assets', 'models'), path.join(dist, 'assets', 'models'), { recursive: true }),
       ]);
 
       const collectFiles = async (directory, prefix = '') => {
@@ -62,7 +60,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('three')) return 'three';
+          if (id.includes('node_modules/three')) return 'three';
           return undefined;
         },
       },
@@ -71,6 +69,8 @@ export default defineConfig({
   plugins: [smartTrainerPwa()],
   test: {
     environment: 'node',
+    // Solo los de esta carpeta: sin esto entran también los de las copias de .claude/worktrees.
+    include: ['tests/**/*.test.js'],
     coverage: {
       reporter: ['text', 'html'],
     },
