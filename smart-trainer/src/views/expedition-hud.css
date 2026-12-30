@@ -238,7 +238,7 @@
 .exp-hud .hud-series__value { font-size: 64px; }
 .exp-hud .hud-series :is(.hud-focus__label, .hud-focus__foot) { font-size: 20px; }
 
-.exp-hud .hud-series__versus { font-size: 21px; font-weight: 700; line-height: 1.2; color: #8ed9ff; }
+.exp-hud .hud-series__versus { font-size: 21px; text-wrap: balance; font-weight: 700; line-height: 1.2; color: #8ed9ff; }
 .exp-hud .hud-series__versus[hidden] { display: none; }
 .exp-hud .hud-series.is-record { --hud-accent: #ffd36b; box-shadow: 0 0 0 2px #ffd36b, 0 0 34px rgba(255, 211, 107, 0.45); }
 .exp-hud .hud-series.is-record :is(.hud-focus__label, .hud-series__value, .hud-series__versus) { color: #ffd36b; }
