@@ -1,3 +1,5 @@
+import { createRoadPosts } from '../src/expedition/scene/props.js';
+import { createProfileRibbon } from '../src/expedition/scene/road.js';
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createLife, settlements } from '../src/expedition/scene/life.js';
@@ -30,12 +32,13 @@ describe('Pueblos, cauces y público', () => {
         life.reset();
         life.update();
         const matrix = new THREE.Matrix4();
-        for (const mesh of ride.world.children.filter(m => m.isInstancedMesh)) {
+        for (const mesh of ride.world.children.filter(m => m.isInstancedMesh && m.visible)) {
             expect(mesh.count).toBeGreaterThan(0);
             expect(mesh.count).toBeLessThanOrEqual(mesh.instanceMatrix.count);
             for (let i=0;i<mesh.count;i++) {
                 mesh.getMatrixAt(i,matrix);
-                const box = new THREE.Box3(new THREE.Vector3(-.5,-.5,-.5),new THREE.Vector3(.5,.5,.5)).applyMatrix4(matrix);
+                mesh.geometry.computeBoundingBox();
+                const box = mesh.geometry.boundingBox.clone().applyMatrix4(matrix);
                 if (box.max.y >= 0) expect(box.min.x > 2.95 || box.max.x < -2.95).toBe(true);
             }
         }
@@ -47,6 +50,7 @@ describe('Pueblos, cauces y público', () => {
         const ride = scene();
         const life = createLife(ride);
         life.reset();
+        const initialCount = ride.world.children.length;
         const old = life.sites[1].d;
         ride.visualDistance = old-20;
         life.update();
@@ -61,7 +65,32 @@ describe('Pueblos, cauces y público', () => {
         ride.visualDistance = life.sites[1].d-20;
         life.update();
         expect(water.position.z).toBe(life.sites[1].d);
-        expect(ride.world.children).toHaveLength(3);
+        expect(ride.world.children).toHaveLength(initialCount);
         life.dispose();
     });
+});
+
+it('interrumpe la grava, los hitos y los reflectantes en el tablero', () => {
+    const curve = new THREE.LineCurve3(new THREE.Vector3(),new THREE.Vector3(0,0,160));
+    const omit = t => Math.abs(t-.5)<.11;
+    const posts = createRoadPosts({ curve, omit });
+    const gravel = createProfileRibbon(curve,{
+        profile: [[-4,0],[4,0]], material: new THREE.MeshBasicMaterial(),
+        tileMeters: 4, segmentLength: 2, omit,
+    });
+    for (const mesh of posts.object.children) {
+        expect(mesh.count).toBe(7);
+        const matrix = new THREE.Matrix4();
+        for (let i=0;i<mesh.count;i++) {
+            mesh.getMatrixAt(i,matrix);
+            expect(omit(matrix.elements[14]/160)).toBe(false);
+        }
+    }
+    const { position } = gravel.geometry.attributes;
+    for (const index of gravel.geometry.index.array) {
+        expect(Math.abs(position.getZ(index)-80)).toBeGreaterThanOrEqual(17);
+    }
+    gravel.geometry.dispose();
+    gravel.material.dispose();
+    posts.dispose();
 });

@@ -1,3 +1,4 @@
+import { spectators } from './spectators.js';
 import * as T from 'three';
 import { gradeAt } from '../workoutTerrain.js';
 import { smoothstep } from './noise.js';
@@ -60,20 +61,22 @@ function reserves(sites) {
         }
     };
     function apply(terrain,x,z,s) {
-        const a = Math.abs((x-s.x)*s.sin+(z-s.z)*s.cos);
+        const along = (x-s.x)*s.sin+(z-s.z)*s.cos;
+        const a = Math.abs(along);
         const b = Math.abs((x-s.x)*s.cos-(z-s.z)*s.sin);
         if (!s.river) {
             terrain.reserved = a < 51 && b < 23;
         } else if (a < 34 && b < 95) {
             terrain.reserved = true;
-            const blend = (1-smoothstep(11,29,a + 3*Math.sin(b*.11)))*(1-smoothstep(50,84,b));
+            const lateral = (x-s.x)*s.cos-(z-s.z)*s.sin;
+            const blend = (1-smoothstep(3,14,Math.abs(along-bend(lateral))))*(1-smoothstep(50,84,b));
             terrain.fieldHeight += (s.y-4-terrain.fieldHeight)*blend;
         }
     }
 }
 
 const stone = 0xb6ab98, iron = 0x253341, cream = 0xffedc4;
-const shirts = [0xff5934,0x26bcb4,0xfec838,0x4264ae,0xf4eee2,0xce3765];
+function bend(b) { return 7*Math.sin(b*.105)+2*Math.sin(b*.24); }
 
 export function createLife(ride) {
     const [wall,roof,trim,pitch] = styles[ride.mission.world] || styles.aurora;
@@ -81,19 +84,23 @@ export function createLife(ride) {
     const cube = new T.BoxGeometry();
     const material = new T.MeshLambertMaterial();
     const clock = { value: 0 };
+    const crowdMesh = spectators(ride.world,clock);
     const people = material.clone();
     people.onBeforeCompile = shader => {
         shader.uniforms.lifeTime = clock;
         shader.vertexShader = 'uniform float lifeTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
             #include <begin_vertex>
             float phase = instanceMatrix[3].x + instanceMatrix[3].z;
-            if (length(instanceMatrix[1].xyz) > .54 && length(instanceMatrix[1].xyz) < .64)
-                transformed.x += (position.y+.5)*1.3*sin(6.*lifeTime+phase);
+            if (length(instanceMatrix[0].xyz)>1.) {
+                float u=position.x+.5;
+                transformed.y*=1.-u*.92;
+                transformed.z+=u*2.*sin(4.*lifeTime+phase+u*5.);
+            }
         `);
     };
     const town = new T.InstancedMesh(cube,material,1100);
-    const fans = new T.InstancedMesh(cube,people,700);
-    const water = new T.Mesh(new T.PlaneGeometry(182,64), new T.MeshPhongMaterial({
+    const fans = new T.InstancedMesh(new T.BoxGeometry(1,1,1,4),people,48);
+    const water = new T.Mesh(new T.PlaneGeometry(174,49), new T.MeshPhongMaterial({
         color: 0x367383, shininess: 50, specular: 0x99cad4,
     }));
     water.material.onBeforeCompile = shader => {
@@ -192,37 +199,49 @@ export function createLife(ride) {
         water.visible = true;
         water.position.set(s.x,s.y-1.75,s.z);
         water.rotation.set(-Math.PI/2,s.yaw,0,'YXZ');
-        for (let j=-32;j<=32;j+=4) {
+        for (let i=0;i<48;i++) {
+            const b=(i%2 ? 1 : -1)*(6+(i%24)*1.8);
+            const a=bend(b)+(i%4<2 ? 1 : -1)*(7+Math.sin(i*17));
+            base.position.set(s.x+b*s.cos+a*s.sin,s.y-1.95,s.z-b*s.sin+a*s.cos);
+            base.rotation.set(i*.51,i,i*.31);
+            base.updateMatrix();
+            box(0,0,0,.7+i%3*.31,.8,1.1,i%2 ? 0x746e63 : 0x99978c);
+        }
+        base.rotation.set(0,0,0);
+        for (let j=-16;j<=16;j+=4) {
             anchor(s.d+j,0,false);
-            box(0,-.65,0,11.8,1,4.25,0x787777);
+            box(0,-.65,0,7.65,1,4.25,0x787777);
             for (const side of [-1,1]) {
-                const x=side*5.65;
+                const x=side*3.71;
                 box(x,.04,0,.42,.87,4.25,stone);
                 box(x,.93,0,.18,.15,4.25,iron);
                 box(x,.7,0,.22,.72,.22,iron);
-                if (j%16===0) box(side*4,-2.8,0,1.6,5,2,stone);
+                if (j%16===0) box(side*3,-2.8,0,1.6,5,2,stone);
             }
         }
     }
+    function onBridge(d,margin=0) {
+        return ride.life?.sites.some(s=>s.river && Math.abs(s.d-d)<19+margin);
+    }
     function crowd(d) {
-        const n = low ? 5 : ride.quality==='high' ? 12 : 9;
+        const n = low ? 4 : ride.quality==='high' ? 10 : 8;
         for (const side of [-1,1]) {
             for (let i=0;i<n;i++) {
-                const k = (ride.routeSeed+i*7+side+1)%31;
-                const h = 1.32+(k%5)*.07;
-                const skin = [0x995733,0xf3b786,0xc58254][k%3];
-                anchor(d-5-i*1.45,side*(4.15+k%3*.24),false);
-                box(0,h-.3,0,.41,.69,.36,shirts[k%6]);
-                box(0,h+.19,0,.29,.34,.31,skin);
-                box(0,h+.36,0,.32,.13,.34,k%2 ? iron : shirts[(k+2)%6]);
-                for (const sign of [-1,1]) {
-                    box(0,(h-1.1)/2,sign*.12,.17,h-.19,.17,iron);
-                    box(-side*.16,h+.09,sign*.235,.115,.59,.12,skin,side*(.4+sign*.25));
-                }
+                const k = ((ride.routeSeed+i*37+side*13)>>>0)%97;
+                const at=d-5-i*1.45+.32*Math.sin(k);
+                if (onBridge(at)) continue;
+                anchor(at,side*(4.15+.76*Math.abs(Math.sin(k*7))),false);
+                base.position.y-=.46;
+                crowdMesh.add(base,k,side,d-ride.visualDistance>65);
             }
-            anchor(d-6,side*5.07,false);
+            if (onBridge(d-9,5)) continue;
+            anchor(d-6,side*5.4,false);
             box(0,1.3,0,.07,4,.07,iron);
-            for (let i=0;i<3;i++) box(side*.68,3.16-i*.31,0,1.35,.32,.06,[0xe53936,cream,0x3372b9][i]);
+            if (side<0) {
+                base.rotation.y+=Math.PI;
+                base.updateMatrix();
+            }
+            box(.68,2.88,0,1.36,.82,.055,side>0 ? 0x37ebb9 : 0xff8249);
             anchor(d-9,side*3.66,false);
             box(0,.17,0,.08,.82,6,0x146579);
             for (let i=-2;i<=2;i++) box(0,.18,i,.1,.16,.68,cream);
@@ -257,12 +276,14 @@ export function createLife(ride) {
             const top = ride.beaconTarget;
             const targets = [gate,top].filter(d=>d!=null && d>40 && d>pos-22 && d<pos+175);
             if (targets.length===2 && Math.abs(gate-top)<32) targets.pop();
-            const id = targets.map(d=>Math.round(d*4)).join(',');
+            const id = targets.map(d=>Math.round(d*4)*2+Number(d-pos>65)).join(',');
             if (id===lastFans) return;
             lastFans=id;
+            crowdMesh.clear();
             batch=fans;
             batch.count=0;
             for (const d of targets) crowd(d);
+            crowdMesh.finish();
             finish();
         },
         dispose() {
@@ -271,6 +292,8 @@ export function createLife(ride) {
                 mesh.dispose?.();
                 mesh.material.dispose();
             }
+            crowdMesh.dispose();
+            fans.geometry.dispose();
             cube.dispose();
             water.geometry.dispose();
             ride.terrain.reserve=null;

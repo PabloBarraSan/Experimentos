@@ -432,9 +432,11 @@ class ExpeditionRenderer3D {
         if (!(t1 > t0)) return null;
         const tRange = [t0, t1];
         const half = ASPHALT_WIDTH / 2;
+        const bridges = this.life.sites.filter(site=>site.river).map(site=>this.route.distanceToU(site.d));
+        const omit = t => bridges.some(center=>Math.abs(center-t)*length < 18);
         const shoulder = createProfileRibbon(this.routeCurve, {
             profile: [[-6, -0.835], [-4.6, -0.5], [-half - 0.15, -0.09], [half + 0.15, -0.09], [4.6, -0.5], [6, -0.835]],
-            material: this.shoulderMaterial,
+            material: this.shoulderMaterial, omit,
             tileMeters: 4,
             uSpan: 3.8,
             tRange,
@@ -452,7 +454,7 @@ class ExpeditionRenderer3D {
             tRange,
             segmentLength: 1.4,
         });
-        const posts = createRoadPosts({ curve: this.routeCurve, tRange });
+        const posts = createRoadPosts({ curve: this.routeCurve, tRange, omit });
         this.world.add(shoulder, road, posts.object);
         return { meshes: [shoulder, road], posts };
     }

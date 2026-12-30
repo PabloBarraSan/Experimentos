@@ -272,17 +272,19 @@ export function createCabin({ curve, terrain, t, lateral }) {
 }
 
 // Hitos con reflectante alternos a cada lado; `tRange` limita los hitos a un tramo [t0, t1] de la curva.
-export function createRoadPosts({ curve, tRange = [0, 1] }) {
+export function createRoadPosts({ curve, omit, tRange = [0, 1] }) {
     const [t0, t1] = tRange;
     const length = curve.getLength() * (t1 - t0);
     const count = Math.max(1, Math.floor(length / 16));
     const material = new THREE.MeshStandardMaterial({ color: 0xece7d6, roughness: 0.6 });
     const reflectorMaterial = new THREE.MeshBasicMaterial({ color: 0xff7a3d });
     const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 1, 0.13), material, count);
+    let used = 0;
     const reflectors = new THREE.InstancedMesh(new THREE.BoxGeometry(0.135, 0.14, 0.135), reflectorMaterial, count);
     const dummy = new THREE.Object3D();
     for (let index = 0; index < count; index += 1) {
         const t = t0 + ((t1 - t0) * index) / count;
+        if (omit?.(t)) continue;
         const point = curve.getPointAt(t);
         const tangent = curve.getTangentAt(t);
         const side = index % 2 === 0 ? 1 : -1;
@@ -292,11 +294,12 @@ export function createRoadPosts({ curve, tRange = [0, 1] }) {
         dummy.position.set(x, yGround + 0.5, z);
         dummy.rotation.set(0, Math.atan2(tangent.x, tangent.z), 0);
         dummy.updateMatrix();
-        posts.setMatrixAt(index, dummy.matrix);
+        posts.setMatrixAt(used, dummy.matrix);
         dummy.position.y = yGround + 0.85;
         dummy.updateMatrix();
-        reflectors.setMatrixAt(index, dummy.matrix);
+        reflectors.setMatrixAt(used++, dummy.matrix);
     }
+    posts.count = reflectors.count = used;
     posts.castShadow = true;
     const group = new THREE.Group();
     group.add(posts, reflectors);
