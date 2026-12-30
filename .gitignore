@@ -38,4 +38,4 @@ smart-trainer/3d/legado/
 plantillas-email/
 
 # Copias de trabajo de los agentes
-.claude/worktrees/
+**/.claude/worktrees/
