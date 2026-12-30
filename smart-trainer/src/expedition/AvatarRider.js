@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { shapeRider } from './riderShape.js';
 import { getCyclistEnvMap } from './environmentMap.js';
 
 const BASE = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL) || './';
@@ -47,13 +48,18 @@ const POSE_BLEND = 0.1;
 const STAND_POSE = { pelvis: new THREE.Vector3(0, 1.06, 0.0), spine: [0.5, 0.66, 0.82, 0.98], neck: 1.0, head: 0.2 };
 // Vaivén con la pedalada (rad de alabeo de hombros; m de desplazamiento lateral de la cadera de pie).
 const SWAY = { seated: 0.015, standing: 0.11, hips: 0.035 };
+// Sentado, la pelvis acompaña a las piernas: cae hacia el pie que está abajo (roll), adelanta la cadera del pie que va
+// delante (yaw) y se desplaza un poco (m). La espalda lo compensa (counter) para que hombros y cabeza vayan tranquilos.
+const PELVIS_MOTION = { roll: 0.075, yaw: 0.085, shift: 0.011, bob: 0.004, counter: 1.25 };
+// Tobillo: el talón baja al empujar y sube al recoger (rad sobre la inclinación base del pie).
+const ANKLE = { mean: 0.06, swing: 0.2, lead: 0.35 };
 
 // Acabado de cada material del GLB (por nombre): rugosidad, metalizado, intensidad de reflejos, tejido y barniz.
 const FINISH = {
     Skin: { rough: 0.5, env: 0.2 },
     TopMain: { rough: 0.55, env: 0.35, fabric: true },
     TopTrim: { rough: 0.55, env: 0.35, fabric: true },
-    Bib: { rough: 0.38, env: 0.55, fabric: true },
+    Bib: { rough: 0.52, env: 0.45, fabric: true },
     BibBand: { rough: 0.45, env: 0.4 },
     Sock: { rough: 0.8, env: 0.15, fabric: true },
     Glove: { rough: 0.5, env: 0.3 },
@@ -166,6 +172,7 @@ export function preloadRiderAvatar() {
                 return false;
             }
             gltf.scene.updateMatrixWorld(true);
+            shapeRider(gltf.scene);
             template = gltf.scene;
             return true;
         } catch {
@@ -200,6 +207,8 @@ const _des = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _pq = new THREE.Quaternion();
 const _delta = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 // Gira el hueso (en mundo) para que su hijo quede en la dirección del objetivo. Sirve con cualquier
 // orientación de reposo, por eso funciona con avatares distintos.
@@ -450,6 +459,7 @@ export function createAvatarRig({ accent, ghost, headGear }) {
     const pose = JSON.parse(JSON.stringify(target));
     const gripTarget = new THREE.Vector3(0.207, 0.99, 0.62);
     const grip = gripTarget.clone();
+    const footPitch = [0, 0]; // giro de cada pie (x < 0, x > 0): los pedales lo siguen
 
     const worldPoint = (group, point) => group.localToWorld(point.clone());
     const worldDirection = (group, direction) => {
@@ -464,21 +474,29 @@ export function createAvatarRig({ accent, ghost, headGear }) {
     }
 
     /**
-     * @param {{ angle?: number, standing?: number }} motion - ángulo de biela (para el vaivén) y cuánto va de pie (0..1)
+     * @param {{ angle?: number, standing?: number, drive?: number }} motion - ángulo de biela, cuánto va de pie (0..1) y
+     *     fuerza del movimiento (0 sin pedalear, 1 a ritmo, más al apretar)
      */
     function update(group, pedalLeft, pedalRight, motion = {}) {
         group.updateWorldMatrix(true, false);
         const angle = motion.angle ?? 0;
         const standing = motion.standing ?? 0;
+        const drive = motion.drive ?? 1;
+        const seated = (1 - standing) * drive;
         blendPose(pose, target, POSE_BLEND);
         grip.lerp(gripTarget, POSE_BLEND);
         // De pie: la postura se mezcla con la de pie y la cadera se mece hacia el pie que empuja.
         const lerp = THREE.MathUtils.lerp;
-        const spine = pose.spine.map((value, index) => lerp(value, STAND_POSE.spine[index], standing));
+        // Respiración y cambios lentos de postura: van con la biela, así que se paran al dejar de pedalear.
+        const breath = Math.sin(angle * 0.14) * 0.012;
+        const drift = Math.sin(angle * 0.019) * 0.6 + Math.sin(angle * 0.0073 + 1.7) * 0.4;
+        const spine = pose.spine.map((value, index) => lerp(value + drift * 0.025, STAND_POSE.spine[index], standing)
+            + (index > 1 ? breath : 0) + Math.sin(angle * 2 + 0.6) * 0.008 * drive);
         const neck = lerp(pose.neck, STAND_POSE.neck, standing);
         const headPitch = lerp(pose.head, STAND_POSE.head, standing);
         const pelvis = PELVIS.clone().lerp(STAND_POSE.pelvis, standing);
-        pelvis.x -= Math.sin(angle) * SWAY.hips * standing;
+        pelvis.x -= Math.sin(angle) * (SWAY.hips * standing + PELVIS_MOTION.shift * seated);
+        pelvis.y += Math.sin(angle * 2) * PELVIS_MOTION.bob * drive;
 
         // 1) Pose de reposo y pelvis sobre el sillín.
         rest.forEach(({ position, quaternion }, name) => {
@@ -511,17 +529,27 @@ export function createAvatarRig({ accent, ghost, headGear }) {
         for (let index = 1; index < chain.length - 1; index += 1) {
             twist(bones[chain[index]], boneAxis(chain[index], chain[index + 1]), across('LeftArm', 'RightArm'), lateral);
         }
+        const upAxis = worldDirection(group, _up);
+        const forwardAxis = worldDirection(group, new THREE.Vector3(0, 0, 1));
+        const roll = Math.sin(angle) * PELVIS_MOTION.roll * (seated + standing * 0.6);
+        const yaw = Math.cos(angle) * PELVIS_MOTION.yaw * (seated + standing * 0.6);
+        rotateWorld(hips, forwardAxis, roll);
+        rotateWorld(hips, upAxis, yaw);
+        for (const name of ['Spine', 'Spine1']) {
+            rotateWorld(bones[name], upAxis, -yaw * PELVIS_MOTION.counter / 2);
+            rotateWorld(bones[name], forwardAxis, -roll * PELVIS_MOTION.counter / 2);
+        }
         // Los hombros se mecen con cada pedalada (apenas sentado, mucho de pie); las manos siguen en el manillar.
-        rotateWorld(bones.Spine1, worldDirection(group, new THREE.Vector3(0, 0, 1)), Math.sin(angle) * (SWAY.seated + SWAY.standing * standing));
+        rotateWorld(bones.Spine1, forwardAxis, Math.sin(angle) * (SWAY.seated + SWAY.standing * standing));
 
         // Cabeza mirando al frente, más agachada cuanto más aerodinámica es la posición.
         const neckLength = distanceBetween(bones.Neck, bones.Head) / group.getWorldScale(_p).x;
-        const headPoint = points[points.length - 1].clone().add(new THREE.Vector3(0, Math.cos(neck), Math.sin(neck)).multiplyScalar(neckLength));
+        const headPoint = group.worldToLocal(bones.Neck.getWorldPosition(new THREE.Vector3())).add(new THREE.Vector3(0, Math.cos(neck), Math.sin(neck)).multiplyScalar(neckLength));
         aim(bones.Neck, bones.Head, worldPoint(group, headPoint));
         const headTop = bones.HeadTop_End;
         if (headTop) {
             bones.Head.getWorldPosition(_p);
-            const lookTarget = _p.clone().add(worldDirection(group, new THREE.Vector3(0, Math.cos(headPitch), Math.sin(headPitch))));
+            const lookTarget = _p.clone().add(worldDirection(group, new THREE.Vector3(drift * 0.03 + Math.sin(angle) * 0.02 * drive, Math.cos(headPitch), Math.sin(headPitch))));
             aim(bones.Head, headTop, lookTarget);
         }
 
@@ -570,19 +598,23 @@ export function createAvatarRig({ accent, ghost, headGear }) {
             const foot = bones[`${prefix}Foot`];
             const toe = bones[`${prefix}ToeBase`];
             if (!upLeg || !leg || !foot) continue;
-            const ankleTarget = worldPoint(group, pedal.clone().add(new THREE.Vector3(0, 0.085, -0.09)));
+            // Fase de este pie: 0 delante, PI/2 abajo, PI detrás.
+            const phase = side < 0 ? angle : angle + Math.PI;
+            const flex = ANKLE.mean * drive - Math.cos(phase - ANKLE.lead) * ANKLE.swing * drive;
+            footPitch[side < 0 ? 0 : 1] = flex;
+            const ankleTarget = worldPoint(group, pedal.clone().add(new THREE.Vector3(0, 0.085, -0.09).applyAxisAngle(X_AXIS, flex)));
             upLeg.getWorldPosition(_p);
             const knee = solveTwoBone(
                 _p.clone(),
                 ankleTarget,
                 distanceBetween(upLeg, leg),
                 distanceBetween(leg, foot),
-                worldDirection(group, new THREE.Vector3(side * 0.12, 0.3, 1)),
+                worldDirection(group, new THREE.Vector3(side * (0.12 - Math.sin(phase) * 0.07 * drive), 0.3, 1)),
             );
             aim(upLeg, leg, knee);
             aim(leg, foot, ankleTarget);
             if (toe) {
-                const toeTarget = ankleTarget.clone().add(worldDirection(group, new THREE.Vector3(0, -0.22, 1).normalize().multiplyScalar(0.2)));
+                const toeTarget = ankleTarget.clone().add(worldDirection(group, new THREE.Vector3(0, -0.22, 1).normalize().multiplyScalar(0.2).applyAxisAngle(X_AXIS, flex)));
                 aim(foot, toe, toeTarget);
             }
         }
@@ -597,5 +629,5 @@ export function createAvatarRig({ accent, ghost, headGear }) {
         ownMaterials.length = 0;
     }
 
-    return { holder, update, setPose, dispose };
+    return { holder, update, setPose, dispose, footPitch };
 }

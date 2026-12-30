@@ -5,7 +5,7 @@
  */
 
 import * as THREE from 'three';
-import { createCyclist, animateCyclist, updateRiderStance, disposeCyclist, getCyclistStyle, BIKE, BIKE_PAINTS, DEFAULT_RIDER_POSITION } from '../expedition/Cyclist.js';
+import { createCyclist, animateCyclist, updateRiderStance, visualCadence, disposeCyclist, getCyclistStyle, BIKE, BIKE_PAINTS, DEFAULT_RIDER_POSITION } from '../expedition/Cyclist.js';
 import { preloadRiderAvatar, isRiderAvatarReady } from '../expedition/AvatarRider.js';
 import { preloadBikeModel, isBikeModelReady } from '../expedition/BikeModel.js';
 import { createProfileRibbon, createAsphaltTextures, createGravelTexture } from '../expedition/scene/road.js';
@@ -609,7 +609,7 @@ export class RideRenderer3D {
      */
     pedalRider(rider, cadence, speed) {
         const dt = this.frameDelta;
-        rider.crankAngle = (rider.crankAngle + dt * (cadence / 60) * TWO_PI) % (TWO_PI * 1000);
+        rider.crankAngle = (rider.crankAngle + dt * (visualCadence(cadence) / 60) * TWO_PI) % (TWO_PI * 1000);
         rider.wheelAngle = ((rider.wheelAngle || 0) + dt * (speed / BIKE.wheelRadius)) % (TWO_PI * 1000);
         animateCyclist(rider, rider.crankAngle, speed, 0.5, cadence > 0, rider.wheelAngle);
     }

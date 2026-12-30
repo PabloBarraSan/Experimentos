@@ -5,7 +5,7 @@ import { createProfileRibbon, createAsphaltTextures, createGravelTexture, ASPHAL
 import { createStartGate, placeOnRoute, createSummitBeacon, createFence, createCabin, createRoadPosts } from './scene/props.js';
 import { createPostProcessing } from './scene/post.js';
 import { createPrecipitation } from './scene/weather.js';
-import { createCyclist, animateCyclist, updateRiderStance, RIDER_POSITIONS, DEFAULT_RIDER_POSITION, BIKE } from './Cyclist.js';
+import { createCyclist, animateCyclist, updateRiderStance, visualCadence, RIDER_POSITIONS, DEFAULT_RIDER_POSITION, BIKE } from './Cyclist.js';
 import { placeOnRoad, createPlacement, ROAD_LIFT, ROAD_CROWN } from './roadPlacement.js';
 import { stepSpeed } from '../ride/RidePhysics.js';
 import { getRiderPrefs } from '../storage/settings.js';
@@ -809,6 +809,10 @@ class ExpeditionRenderer3D {
             const cadence = 84 + Math.sin(this.elapsed * 0.4 + config.phase * 9) * 5 + (surge && config.attacker ? 6 : 0);
             rival.crank += delta * (active ? cadence * Math.PI * 2 / 60 : 0);
             rival.wheel = (rival.wheel || 0) + wheelStep(delta, speed);
+            // Quien ataca se levanta a ratos; los demás ruedan sentados, cada cual con su energía.
+            const attacking = Boolean(active && surge && config.attacker);
+            cyclist.effort = attacking ? 1.1 : 0.5 + 0.3 * Math.abs(Math.sin(config.phase * 7));
+            updateRiderStance(cyclist, { effort: cyclist.effort, dt: delta });
             animateCyclist(cyclist, rival.crank, speed, 0.5, active, rival.wheel);
 
             rival.labelClock += delta;
@@ -1069,12 +1073,15 @@ class ExpeditionRenderer3D {
         this.placeCyclist(this.player, this.visualDistance, 0, visualSpeed, delta);
 
         const cadence = active ? Math.max(0, Number(this.state.cadence) || 0) : 0;
-        const crankSpeed = cadence > 0 ? cadence * Math.PI * 2 / 60 : visualSpeed * 0.9;
+        const crankSpeed = cadence > 0 ? visualCadence(cadence) * Math.PI * 2 / 60 : visualSpeed * 0.9;
         this.player.crankAngle += delta * crankSpeed;
+        const power = active ? Number(this.state.power) || 0 : 0;
+        this.player.effort = power / this.ftp;
         updateRiderStance(this.player, {
             grade: this.playerGrade,
             cadence,
-            power: active ? Number(this.state.power) || 0 : 0,
+            power,
+            effort: this.player.effort,
             dt: delta,
         });
         // La rueda gira con la velocidad real (la de la física).

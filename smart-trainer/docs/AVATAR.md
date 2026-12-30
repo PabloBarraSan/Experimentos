@@ -86,6 +86,12 @@ La bici también sale de un script (`3d/scripts/build_bike.py`, solo geometría 
 - **Diseño del maillot:** banda diagonal cortada en la malla (`SASH` en `build_rider.py`) con el tono de contraste.
 - **Transiciones:** al cambiar de posición, el avatar se acerca poco a poco a la nueva (`POSE_BLEND`).
 - **Rueda libre:** sin pedalear, las bielas se quedan niveladas (`animateCyclist`).
+- **Culotte y glúteos:** en el GLB el maillot llega hasta el sillín. `riderShape.js` lo retoca una vez al cargar: sube su
+  borde a la cintura, pasa lo de debajo al culotte, da volumen a los glúteos y reparte el movimiento cadera-muslo solo
+  por posición, para que las dos piezas no se separen al pedalear. Si se regenera `rider.glb`, revisar sus medidas.
+- **Pedaleo:** la pelvis bascula y gira, la espalda compensa y el tobillo se flexiona con cada pedalada (`PELVIS_MOTION`
+  y `ANKLE` en `AvatarRider.js`); el movimiento crece con `cyclist.effort`. Por encima de 95 rpm las piernas se dibujan
+  más despacio que el dato (`visualCadence`), porque algunos rodillos lo inflan.
 - **De pie:** `updateRiderStance` (en `Cyclist.js`) decide cuándo ponerse de pie: pendiente de 7 % o más con cadencia baja,
-  o 550 W o más, sostenido. La postura de pie (`STAND_POSE`) y el vaivén de cadera y hombros (`SWAY`) están en
+  o 550 W o más, sostenido; y a ratos (8 s de cada 46) cuando el esfuerzo se alarga, según vatios/FTP. La postura de pie (`STAND_POSE`) y el vaivén de cadera y hombros (`SWAY`) están en
   `AvatarRider.js`; la bici se balancea con la pedalada. En el visor, el botón **De pie** lo fuerza.

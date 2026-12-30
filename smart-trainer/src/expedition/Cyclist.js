@@ -1105,14 +1105,30 @@ export function disposeCyclist(cyclist) {
 // Pedales nivelados al rodar sin pedalear: ángulo de biela múltiplo de PI (un pedal delante y otro detrás).
 const COAST_SMOOTHING = 0.08;
 const STAND_SWAY = 0.12;
+// Al apretar un rato nadie va clavado al sillín: a los `first` s, y luego cada `every`, se levanta `lasts` s.
+const STAND_SPELL = { first: 14, every: 46, lasts: 8, grade: 4, gradeEffort: 0.6, effort: 0.98 };
+// Por encima de esta cadencia el dibujo se frena: hay rodillos que la inflan y las piernas parecerían un ventilador.
+const CADENCE_KNEE = 95;
+
+/** Cadencia (rpm) con la que se dibujan las piernas. El dato del HUD no cambia. */
+export function visualCadence(cadence) {
+    const rpm = Math.max(0, Number(cadence) || 0);
+    return rpm <= CADENCE_KNEE ? rpm : CADENCE_KNEE + (Math.min(rpm, 180) - CADENCE_KNEE) * 0.3;
+}
 
 /**
  * Mantiene cyclist.standing (0..1) con histéresis: de pie si (pendiente >= 7 % y cadencia baja) o potencia alta
- * de forma sostenida; vuelve a sentarse cuando deja de cumplirse. `force` (true/false) fija el estado (visor).
+ * de forma sostenida, y a ratos cuando el esfuerzo (`effort`, vatios/FTP) se alarga; vuelve a sentarse cuando deja de cumplirse. `force` (true/false) fija el estado (visor).
  */
-export function updateRiderStance(cyclist, { grade = 0, cadence = 0, power = 0, dt = 1 / 60, force } = {}) {
+export function updateRiderStance(cyclist, { grade = 0, cadence = 0, power = 0, effort = 0, dt = 1 / 60, force } = {}) {
     const step = Math.max(0, dt) || 0;
-    const wants = (grade >= 7 && cadence > 0 && cadence < 82) || power >= 550;
+    const pushing = effort >= STAND_SPELL.effort || (grade >= STAND_SPELL.grade && effort >= STAND_SPELL.gradeEffort);
+    // Al aflojar, el reloj se vacía deprisa pero no de golpe: un bajón de un segundo no lo reinicia.
+    const clock = cyclist.standClock || 0;
+    cyclist.standClock = pushing ? clock + step : Math.max(0, Math.min(clock, STAND_SPELL.every) - step * 4);
+    const phase = cyclist.standClock - STAND_SPELL.first;
+    const spell = pushing && phase >= 0 && phase % STAND_SPELL.every < STAND_SPELL.lasts;
+    const wants = (grade >= 7 && cadence > 0 && cadence < 82) || power >= 550 || spell;
     if (typeof force === 'boolean') {
         cyclist.standTarget = force;
         cyclist.standHold = 0;
@@ -1169,7 +1185,14 @@ export function animateCyclist(cyclist, rawAngle, speed, flow, active, wheelAngl
     alignTube(cyclist.rightCrank, _crankStart.copy(bb).add(_crankSide.set(0.07, 0, 0)), _pedalRight);
     cyclist.crankRing.rotation.x = angle;
     const standing = cyclist.standing || 0;
-    cyclist.avatar?.update(cyclist.group, _pedalLeft, _pedalRight, { angle, standing });
+    // El cuerpo se mueve más al apretar y se queda quieto, poco a poco, al dejar de pedalear.
+    const goal = active ? 0.75 + 0.45 * Math.min(1.2, cyclist.effort ?? 0.6) : 0;
+    cyclist.drive = (cyclist.drive ?? goal) + (goal - (cyclist.drive ?? goal)) * 0.06;
+    if (cyclist.avatar) {
+        cyclist.avatar.update(cyclist.group, _pedalLeft, _pedalRight, { angle, standing, drive: cyclist.drive });
+        cyclist.leftLeg.pedal.rotation.x = cyclist.avatar.footPitch[0];
+        cyclist.rightLeg.pedal.rotation.x = cyclist.avatar.footPitch[1];
+    }
     // De pie la bici se balancea más, hacia el lado contrario al pie que baja.
     const lean = Math.min(0.055, speed * 0.0018) + flow * 0.012;
     // Inclinación de curva (la fija el renderer) + vaivén del pedaleo, mayor de pie (opuesto al pie que baja).
